@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LAN Chess</title>
+<style>
+  :root { --light:#f0d9b5; --dark:#b58863; --sel:#f6f669; --bg:#262421; --fg:#eee; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:system-ui,sans-serif; display:flex; justify-content:center; padding:16px; }
+  main { width:100%; max-width:560px; }
+  h1 { font-size:1.2rem; margin:0 0 12px; }
+  #lobby { display:flex; gap:8px; }
+  input, button { font:inherit; padding:8px 12px; border-radius:6px; border:1px solid #555; background:#3a3733; color:var(--fg); }
+  button { cursor:pointer; } button:disabled { opacity:.4; cursor:default; }
+  input { flex:1; text-transform:uppercase; }
+  #status { margin:12px 0; min-height:1.5em; font-weight:600; }
+  #board { display:grid; grid-template-columns:repeat(8,1fr); aspect-ratio:1; width:100%; border:2px solid #111; user-select:none; }
+  .sq { border:0; padding:0; font-family:inherit; display:flex; align-items:center; justify-content:center; font-size:min(8vw,46px); line-height:1; position:relative; cursor:pointer; }
+  .sq:focus-visible { outline:3px solid #36f; outline-offset:-3px; z-index:1; }
+  .sq.l { background:var(--light); } .sq.d { background:var(--dark); }
+  .sq.sel { background:var(--sel); }
+  .sq.chk { background:#e55; }
+  .sq.tgt::before { content:""; width:28%; height:28%; border-radius:50%; background:rgba(0,0,0,.28); position:absolute; }
+  .w { color:#fff; text-shadow:0 0 2px #000,0 0 2px #000,0 0 2px #000; } .b { color:#111; }
+  .coord { position:absolute; font-size:10px; color:#000a; } .coord.f { right:2px; bottom:1px; } .coord.r { left:2px; top:1px; }
+  #controls { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  #moves { margin-top:12px; font-family:monospace; font-size:.9rem; color:#bbb; }
+  dialog { background:#3a3733; color:var(--fg); border:1px solid #666; border-radius:8px; }
+  dialog button { font-size:2rem; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>LAN Chess</h1>
+  <form id="lobby"><input id="room" placeholder="Room code (same for both players)" maxlength="12" autofocus><button>Join</button></form>
+  <div id="game" hidden>
+    <div id="status" role="status" aria-live="polite"></div>
+    <div id="board" aria-label="Chess board"></div>
+    <div id="controls">
+      <button id="offer">Offer draw</button>
+      <button id="accept" hidden>Accept draw</button>
+      <button id="decline" hidden>Decline</button>
+      <button id="claim" hidden>Claim draw</button>
+      <button id="resign">Resign</button>
+      <button id="rematch" hidden>Rematch</button>
+    </div>
+    <div id="moves"></div>
+  </div>
+  <dialog id="promo"><button data-p="q">♛</button><button data-p="r">♜</button><button data-p="b">♝</button><button data-p="n">♞</button></dialog>
+</main>
+<script>
+const PIECE = { k:'king', q:'queen', r:'rook', b:'bishop', n:'knight', p:'pawn' };
+const GLYPH = { k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟' };
+const $ = id => document.getElementById(id);
+let ws, st = null, color = null, sel = null, room = '';
+
+function connect(code) {
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
+  ws.onopen = () => ws.send(JSON.stringify({ type:'join', room:code, token: localStorage.getItem('chess-token-' + code) || undefined }));
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.type === 'joined') { color = m.color; room = m.room; localStorage.setItem('chess-token-' + m.room, m.token); $('lobby').hidden = true; $('game').hidden = false; }
+    else if (m.type === 'state') { if (!st || st.fen !== m.fen) sel = null; st = m; color = m.you; render(); }
+    else if (m.type === 'error') { if (!st) alert(m.message); else $('status').textContent = m.message; }
+  };
+  ws.onclose = () => { if (st) $('status').textContent = 'Disconnected — reload to rejoin.'; };
+}
+$('lobby').onsubmit = e => { e.preventDefault(); const c = $('room').value.trim().toUpperCase(); if (c) connect(c); };
+
+const send = o => ws.send(JSON.stringify(o));
+$('offer').onclick = () => send({ type:'action', action:'offer' });
+$('accept').onclick = () => send({ type:'action', action:'accept' });
+$('decline').onclick = () => send({ type:'action', action:'decline' });
+$('claim').onclick = () => send({ type:'action', action:'claim' });
+$('resign').onclick = () => { if (confirm('Resign?')) send({ type:'action', action:'resign' }); };
+$('rematch').onclick = () => send({ type:'rematch' });
+
+function squareName(r, f) { return 'abcdefgh'[f] + (8 - r); }
+
+function render() {
+  const board = $('board');
+  const focused = board.contains(document.activeElement) ? document.activeElement.dataset.sq : null;
+  board.replaceChildren();
+  const rows = st.fen.split(' ')[0].split('/').map(row => [...row].flatMap(ch => /\d/.test(ch) ? Array(+ch).fill(null) : [ch]));
+  const flip = color === 'b';
+  const targets = sel ? st.legal.filter(m => m.from === sel).map(m => m.to) : [];
+  for (let i = 0; i < 64; i++) {
+    const r = flip ? 7 - (i >> 3) : i >> 3, f = flip ? 7 - (i & 7) : i & 7;
+    const name = squareName(r, f), p = rows[r][f];
+    const d = document.createElement('button');
+    d.type = 'button'; d.dataset.sq = name;
+    d.className = 'sq ' + ((r + f) % 2 ? 'd' : 'l');
+    if (name === sel) d.classList.add('sel');
+    if (targets.includes(name)) d.classList.add('tgt');
+    if (p) {
+      const white = p === p.toUpperCase();
+      d.insertAdjacentHTML('beforeend', `<span class="${white ? 'w' : 'b'}">${GLYPH[p.toLowerCase()]}\uFE0E</span>`);
+      if (st.check && p === (st.turn === 'w' ? 'K' : 'k')) d.classList.add('chk');
+    }
+    if ((i & 7) === 7) d.insertAdjacentHTML('beforeend', `<span class="coord r">${8 - r}</span>`);
+    if (i >> 3 === 7) d.insertAdjacentHTML('beforeend', `<span class="coord f">${'abcdefgh'[f]}</span>`);
+    const target = targets.includes(name);
+    d.setAttribute('aria-label', `${name}${p ? ', ' + (p === p.toUpperCase() ? 'white ' : 'black ') + PIECE[p.toLowerCase()] : ', empty'}${name === sel ? ', selected' : ''}${target ? ', legal move' : ''}`);
+    d.onclick = () => click(name);
+    board.append(d);
+  }
+  if (focused) board.querySelector(`[data-sq="${focused}"]`)?.focus();
+  const names = { w:'White', b:'Black' };
+  let s;
+  if (st.result) s = st.result.winner ? `${names[st.result.winner]} wins by ${st.result.reason}` : `Draw — ${st.result.reason}`;
+  else if (!st.opponent) s = `You are ${names[color]}. Waiting for opponent to connect — room ${room}`;
+  else s = (st.turn === color ? 'Your move' : "Opponent's move") + ` (${names[color]})` + (st.check ? ' — check!' : '');
+  $('status').textContent = s;
+  const over = !!st.result, offered = st.drawOffer && st.drawOffer !== color;
+  $('offer').disabled = over || !st.opponent || !!st.drawOffer;
+  $('accept').hidden = $('decline').hidden = !offered || over;
+  $('claim').hidden = !st.claimable;
+  $('resign').disabled = over;
+  $('rematch').hidden = !over;
+  $('rematch').disabled = st.rematch.includes(color);
+  $('rematch').textContent = st.rematch.includes(color) ? 'Waiting for opponent…' : st.rematch.length ? 'Accept rematch' : 'Rematch (swap colours)';
+  $('moves').textContent = st.history.map((m, i) => i % 2 ? m : `${i / 2 + 1}. ${m}`).join(' ');
+}
+
+function click(name) {
+  if (!st || st.result) return;
+  const fromHere = st.legal.filter(m => m.from === name);
+  if (fromHere.length) { sel = sel === name ? null : name; return render(); }
+  const moves = sel ? st.legal.filter(m => m.from === sel && m.to === name) : [];
+  if (!moves.length) { sel = null; return render(); }
+  if (moves[0].promotion) {
+    const dlg = $('promo');
+    dlg.onclick = e => { const p = e.target.dataset?.p; if (p) { dlg.close(); send({ type:'move', from:sel, to:name, promotion:p }); } };
+    dlg.showModal();
+  } else send({ type:'move', from:sel, to:name });
+}
+</script>
+</body>
+</html>

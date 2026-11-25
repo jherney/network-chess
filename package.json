@@ -1,0 +1,16 @@
+{
+  "name": "network-chess",
+  "version": "1.0.0",
+  "description": "",
+  "main": "server.js",
+  "scripts": {
+    "test": "node test.js",
+    "start": "node server.js"
+  },
+  "keywords": [],
+  "type": "module",
+  "dependencies": {
+    "chess.js": "^1.4.0",
+    "ws": "^8.23.0"
+  }
+}
