@@ -30,8 +30,13 @@ function maxRepetition(chess) {
   return max;
 }
 
+export const CLOCK_MINUTES = [0, 1, 3, 5, 10, 15]; // 0 = untimed
+
 export class Game {
-  constructor() {
+  // minutes: time per side (0 = untimed). The clock starts once White has moved; `now` is injectable for tests.
+  constructor(minutes = 0, now = Date.now) {
+    this.minutes = minutes;
+    this.now = now;
     this.players = { w: null, b: null }; // reconnect tokens
     this.online = { w: false, b: false }; // socket currently connected
     this.reset();
@@ -41,6 +46,25 @@ export class Game {
     this.result = null; // { winner: 'w'|'b'|null, reason }
     this.drawOffer = null;
     this.rematchVotes = new Set();
+    this.time = { w: this.minutes * 60_000, b: this.minutes * 60_000 }; // ms left, as of `since`
+    this.since = null; // when the side to move started thinking; null = clock not running
+  }
+  // Remaining ms for both sides, including the running side's elapsed time.
+  remaining() {
+    const t = { ...this.time };
+    if (this.since !== null) t[this.chess.turn()] -= this.now() - this.since;
+    return t;
+  }
+  // Flag fall: the side to move ran out of time. Dead position for the opponent (bare king) is a draw.
+  expire() {
+    if (this.result || this.since === null) return false;
+    const loser = this.chess.turn();
+    if (this.remaining()[loser] > 0) return false;
+    this.time[loser] = 0; this.since = null;
+    const winner = loser === 'w' ? 'b' : 'w';
+    const bare = !this.chess.board().flat().some(p => p && p.color === winner && p.type !== 'k');
+    this.result = bare ? { winner: null, reason: 'timeout vs insufficient material' } : { winner, reason: 'timeout' };
+    return true;
   }
   // Rematch needs both players; colours swap. Returns true when the board was reset.
   rematch(color) {
@@ -67,10 +91,14 @@ export class Game {
     return null;
   }
   move(color, { from, to, promotion }) {
+    this.expire();
     if (this.result || this.chess.turn() !== color) return 'not your turn';
+    const left = this.remaining()[color];
     try { this.chess.move({ from, to, promotion }); } catch { return 'illegal move'; }
+    if (this.minutes) { this.time[color] = left; this.since = this.now(); } // starts after White's first move
     this.drawOffer = null;
     this.result = this.autoEnd();
+    if (this.result) this.since = null;
     return null;
   }
   // Draw may be claimed on threefold repetition (FIDE 9.2) or 50 moves per side (9.3).
@@ -87,6 +115,7 @@ export class Game {
     else if (type === 'accept' && this.drawOffer && this.drawOffer !== color) this.result = { winner: null, reason: 'draw agreed' };
     else if (type === 'decline') this.drawOffer = null;
     else return 'bad action';
+    if (this.result) { this.time = this.remaining(); this.since = null; }
     return null;
   }
   view(color) {
@@ -97,6 +126,7 @@ export class Game {
       history: c.history(), result: this.result, drawOffer: this.drawOffer,
       claimable: this.claimable(), opponent: this.online[color === 'w' ? 'b' : 'w'],
       rematch: [...this.rematchVotes],
+      clock: this.minutes ? { ...this.remaining(), running: this.since !== null && !this.result ? c.turn() : null } : null,
       legal: mine ? c.moves({ verbose: true }).map(m => ({ from: m.from, to: m.to, promotion: m.promotion })) : [],
     };
   }
@@ -114,6 +144,12 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000 } 
   const rooms = new Map(); // code -> { game, sockets: {w,b} }
   const wss = new WebSocketServer({ server, maxPayload: 1024 });
   const push = room => {
+    clearTimeout(room.flag);
+    const g = room.game;
+    if (g.since !== null && !g.result) {
+      room.flag = setTimeout(() => { if (g.expire()) push(room); }, g.remaining()[g.chess.turn()] + 5);
+      room.flag.unref();
+    }
     for (const c of ['w', 'b']) {
       const s = room.sockets[c];
       if (s?.readyState === 1) s.send(JSON.stringify(room.game.view(c)));
@@ -142,7 +178,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000 } 
         const code = String(m.room || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
         if (!code) return err('enter a room code');
         const token = typeof m.token === 'string' && m.token.length <= 64 ? m.token : randomUUID();
-        if (!rooms.has(code)) rooms.set(code, { game: new Game(), sockets: {} });
+        if (!rooms.has(code)) rooms.set(code, { game: new Game(CLOCK_MINUTES.includes(m.minutes) ? m.minutes : 0), sockets: {} });
         const r = rooms.get(code);
         const c = r.game.seat(token);
         if (!c) return err('room is full');
