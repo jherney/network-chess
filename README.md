@@ -28,12 +28,13 @@ Developed and tested on Node 24.
 - **Open rooms and spectators**: the lobby lists every room with its time control, state and number of watchers. Join a room with a free seat, or Watch any room: spectators see the live board and clocks but cannot play (up to 20 per room). Rooms are not private, so anyone on the network can see and watch them.
 - Rematch with colours swapped, once both players agree.
 - Reconnecting: a seat is tied to a token kept in the browser, so reloading the page returns you to your seat. A newer connection for the same seat replaces the old one.
+- **Chat** in every room, for both players and spectators: lines are labelled White, Black or Spectator, limited to 200 characters, and the last 50 are kept for people who join late. A short tone plays when someone else writes (the Sound button mutes it). Chat is not saved when the room is deleted, and there is no moderation.
 - Move counter under the board (full-move number and half-moves played), above the move list.
 - Move sounds (synthesized, no audio files) for moves, captures, check, castling and game end; a Sound button mutes them.
 - Last-move highlight, and each side's captured pieces shown beside its clock.
 - Keyboard and screen-reader friendly board (each square is a labelled button).
 
-Idle rooms are deleted after 10 minutes with nobody connected.
+Idle rooms are deleted after 10 minutes with nobody connected. The server also limits abuse: 200 rooms, 30 connections per address, and a browser page from another site cannot open a game connection (the Origin must match).
 
 ## Test
 

@@ -162,6 +162,38 @@ listed = (await rooms()).find(r => r.room === 'WATCH');
 assert.equal(listed.seats, 2); assert.equal(listed.moves, 1); assert.equal(listed.spectators, 1);
 sp.close(); await new Promise(r => setTimeout(r, 50));
 assert.equal((await rooms()).find(r => r.room === 'WATCH').spectators, 0);
+// hardening: a fallen flag beats resign/draw actions, odd tokens never seat anyone as the computer, bad frames and origins are survived
+t = 0; g = new Game(1, now); play(g, [['e2','e4'],['e7','e5']]); t = 120000; // White's clock has run out, its timer has not fired yet
+assert.equal(g.act('b', 'resign'), 'game over'); assert.equal(g.result.reason, 'timeout');
+const vc = await client(); vc.send(JSON.stringify({ type: 'join', room: 'cpu1', vs: 'easy', play: 'w', token: 'computer' }));
+const vj = await until(vc, m => m.type === 'joined'); assert.equal(vj.color, 'w'); assert.notEqual(vj.token, 'computer');
+const e1 = await client(); e1.send(JSON.stringify({ type: 'join', room: 'tok1', token: '' }));
+const ej = await until(e1, m => m.type === 'joined'); assert.ok(ej.token.length >= 8);
+const e2 = await client(); e2.send(JSON.stringify({ type: 'join', room: 'tok1', token: 'abc' }));
+assert.equal((await until(e2, m => m.type === 'joined')).color, 'b'); // the empty token did not leave White's seat open
+const big = await client(); big.send('x'.repeat(5000)); await new Promise(r => setTimeout(r, 100));
+const alive = await client(); alive.send(JSON.stringify({ type: 'join', room: 'alive' })); assert.equal((await until(alive, m => m.type === 'joined')).color, 'w'); // server survived
+const foreign = new WebSocket(url, { headers: { Origin: 'http://evil.example' } });
+assert.equal(await new Promise(r => { foreign.on('open', () => r('open')); foreign.on('error', () => r('refused')); }), 'refused');
+const same = new WebSocket(url, { headers: { Origin: `http://localhost:${server.address().port}` } });
+assert.equal(await new Promise(r => { same.on('open', () => r('open')); same.on('error', () => r('refused')); }), 'open'); same.close();
+const o1 = await client(); o1.send(JSON.stringify({ type: 'join', room: 'swap1', token: 'seat-token-1' })); await until(o1, m => m.type === 'state');
+const o2 = await client(); o2.send(JSON.stringify({ type: 'join', room: 'swap1', token: 'seat-token-1' })); await until(o2, m => m.type === 'state');
+o1.send(JSON.stringify({ type: 'move', from: 'e2', to: 'e4' })); await new Promise(r => setTimeout(r, 100));
+assert.equal(server.rooms.get('SWAP1').game.chess.history().length, 0); // the replaced connection can no longer act
+for (const w of [vc, e1, e2, big, alive, o1, o2]) w.close();
+// chat: players and spectators talk, lines carry the seat, are trimmed and capped, and late joiners get the log
+const cs = await client(); cs.send(JSON.stringify({ type: 'join', room: 'watch', spectate: true })); await until(cs, m => m.type === 'state');
+wa.send(JSON.stringify({ type: 'chat', text: '  hello <b>there</b>  ' }));
+for (const w of [wa, wb, cs]) assert.deepEqual(await until(w, m => m.type === 'chat'), { type: 'chat', from: 'White', text: 'hello <b>there</b>' });
+cs.send(JSON.stringify({ type: 'chat', text: 'nice game' }));
+assert.equal((await until(wb, m => m.type === 'chat')).from, 'Spectator');
+wb.send(JSON.stringify({ type: 'chat', text: 'x'.repeat(500) }));
+assert.equal((await until(wa, m => m.type === 'chat' && m.from === 'Black')).text.length, 200);
+wa.send(JSON.stringify({ type: 'chat', text: '   ' })); wa.send(JSON.stringify({ type: 'chat', text: 42 }));
+const late = await client(); late.send(JSON.stringify({ type: 'join', room: 'watch', spectate: true }));
+assert.deepEqual((await until(late, m => m.type === 'chatlog')).log.map(l => l.from), ['White', 'Spectator', 'Black']);
+cs.close(); late.close();
 wa.close(); wb.close();
 const capped = createServer({ maxSpectators: 1 }); await new Promise(r => capped.listen(0, r));
 const cu = `ws://localhost:${capped.address().port}`;
