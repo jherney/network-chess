@@ -1,0 +1,19 @@
+Open-items verification, headless browser (gstack browse), server on PORT 3220/3230, main at 2cb9a94 + this branch.
+
+Reconnect paths previously not observed (F6):
+  "Opponent is back": peer left -> status "Opponent disconnected"; peer rejoined -> "Opponent is back" (reverts after about 5 s).
+  Backoff with the server killed, sampled every 1.2 s: retry in 2 s, 2 s, 4 s, 4 s, 4 s, 10 s, 10 s, 10 s (first retry is at 1 s).
+  Deleted room: after the server restarted -> "Could not rejoin: the room no longer exists. Retrying has stopped." and the Back to lobby button is shown.
+  Spectator reconnect: page watching room R2; ws.close() -> "Reconnecting... retry in 1 s" -> back as "Watching room R2", color null.
+  "online" event: while the server was down and then restarted, dispatching window 'online' retried at once (result within 1.5 s; the scheduled retry was 2 s away).
+  "room is full" on rejoin: a seated player whose token was removed from localStorage and whose socket closed -> "Could not rejoin: the room is full. Retrying has stopped." with Back to lobby shown.
+  Not exercised: the visibilitychange trigger (same function as 'online', retryNow).
+
+Takeback buttons on a phone (F5): 360x740 with a takeback request pending: scrollWidth 360 = innerWidth 360, every button 44 px high and inside 0..360, focus on Accept takeback (phone-360-pending.png in evidence/f5-takeback).
+
+Classic theme markers (F7): ring colours WCAG contrast (need 3:1), computed with the WCAG formula:
+  old gold #d4a017: light 1.73, dark 1.33, last-l 1.47, last-d 1.11  -> FAIL
+  old red  #aa0000: dark 2.46, check fill 2.24                      -> FAIL
+  new dark outline #3a2800 (last move): light 10.31, dark 4.49, last-l 8.78, last-d 5.35
+  new dark outline #5c0000 (check):     light 10.51, dark 4.58, last-l 8.95, last-d 5.46, check fill 4.17  -> PASS
+  Classic keeps its gold/red rings; a thin dark outer line is added (classic-markers.png).
