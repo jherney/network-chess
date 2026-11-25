@@ -31,6 +31,7 @@ Developed and tested on Node 24.
 - **Chat** in every room, for both players and spectators: lines are labelled White, Black or Spectator, limited to 200 characters, and the last 50 are kept for people who join late. A short tone plays when someone else writes (the Sound button mutes it). Chat is not saved when the room is deleted, and there is no moderation.
 - Move counter under the board (full-move number and half-moves played), above the move list.
 - Move sounds (synthesized, no audio files) for moves, captures, check, castling and game end; a Sound button mutes them.
+- Board themes: a "Board theme" menu next to Sound switches between Classic, Green, Blue-grey and High contrast; the choice is saved in this browser. Last-move, check, selected-square and legal-move markers keep their shapes in every theme.
 - Last-move highlight, and each side's captured pieces shown beside its clock.
 - Keyboard and screen-reader friendly board (each square is a labelled button).
 
