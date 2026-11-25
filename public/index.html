@@ -4,8 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LAN Chess</title>
+<script>try { const t = localStorage.getItem('chess-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
 <style>
-  :root { --light:#f0d9b5; --dark:#b58863; --sel:#f6f669; --bg:#262421; --fg:#eee; }
+  :root { --light:#f0d9b5; --dark:#b58863; --sel:#f6f669; --bg:#262421; --fg:#eee;
+    --last-l:#cdd26a; --last-d:#aaa23a; --chk:#e55; --coord-l:#222; --coord-d:#222; --coord-x:#222;
+    --last-sh:inset 0 0 0 4px #d4a017; --chk-sh:inset 0 0 0 4px #a00; --chklast-sh:inset 0 0 0 4px #a00, inset 0 0 0 7px #d4a017;
+    --sel-sh:none; --tgt:rgba(0,0,0,.6); --tgt-sh:none; --wfill:#fff; --wline:#000; --bfill:#111; }
+  /* Board themes: only these variables change; classic = the :root defaults above. */
+  html[data-theme=green] { --light:#eeeed2; --dark:#5d8a3e; --last-l:#f3e98a; --last-d:#c9d65a; --sel:#ffe94d; --chk:#ff8a8a;
+    --coord-l:#2b4a1a; --coord-d:#000; --coord-x:#222;
+    --last-sh:inset 0 0 0 3px #3a2800, inset 0 0 0 6px #ffcf33; --chk-sh:inset 0 0 0 3px #5c0000, inset 0 0 0 6px #fff;
+    --chklast-sh:inset 0 0 0 3px #5c0000, inset 0 0 0 6px #fff, inset 0 0 0 9px #ffcf33; --sel-sh:inset 0 0 0 3px #111;
+    --tgt:rgba(0,0,0,.6); --tgt-sh:0 0 0 2px #fff; }
+  html[data-theme=bluegrey] { --light:#dee3e6; --dark:#6d8499; --last-l:#bfe3f5; --last-d:#a9d8f0; --sel:#ffd75e; --chk:#ff8a8a;
+    --coord-l:#2c3e4d; --coord-d:#000; --coord-x:#222;
+    --last-sh:inset 0 0 0 3px #3a2800, inset 0 0 0 6px #ffcf33; --chk-sh:inset 0 0 0 3px #5c0000, inset 0 0 0 6px #fff;
+    --chklast-sh:inset 0 0 0 3px #5c0000, inset 0 0 0 6px #fff, inset 0 0 0 9px #ffcf33; --sel-sh:inset 0 0 0 3px #111;
+    --tgt:rgba(0,0,0,.6); --tgt-sh:0 0 0 2px #fff; }
+  html[data-theme=contrast] { --light:#fff; --dark:#606060; --last-l:#ffe45c; --last-d:#ffe45c; --sel:#00e5ff; --chk:#ff6a6a;
+    --coord-l:#000; --coord-d:#fff; --coord-x:#000; --bfill:#000;
+    --last-sh:inset 0 0 0 3px #000, inset 0 0 0 6px #ff9d00; --chk-sh:inset 0 0 0 3px #000, inset 0 0 0 6px #fff;
+    --chklast-sh:inset 0 0 0 3px #000, inset 0 0 0 6px #fff, inset 0 0 0 9px #ff9d00; --sel-sh:inset 0 0 0 3px #000;
+    --tgt:rgba(0,0,0,.6); --tgt-sh:0 0 0 2px #fff; }
   * { box-sizing: border-box; }
   html { touch-action: manipulation; }
   body { margin:0; background:var(--bg); color:var(--fg); font-family:system-ui,sans-serif; display:flex; justify-content:center; padding:16px; padding-left:max(16px,env(safe-area-inset-left)); padding-right:max(16px,env(safe-area-inset-right)); padding-bottom:max(16px,env(safe-area-inset-bottom)); padding-top:max(16px,env(safe-area-inset-top)); }
@@ -33,14 +53,17 @@
   .sq { border:0; padding:0; font-family:inherit; display:flex; align-items:center; justify-content:center; font-size:min(8vw,46px); line-height:1; position:relative; cursor:pointer; }
   .sq:focus-visible { outline:3px solid #36f; outline-offset:-3px; z-index:1; }
   .sq.l { background:var(--light); } .sq.d { background:var(--dark); }
-  .sq.l.last { background:#cdd26a; } .sq.d.last { background:#aaa23a; }
-  .sq.last { box-shadow:inset 0 0 0 4px #d4a017; }
+  .sq.l.last { background:var(--last-l); } .sq.d.last { background:var(--last-d); }
+  .sq.last { box-shadow:var(--last-sh); }
   .sq.sel { background:var(--sel); }
-  .sq.chk { background:#e55; box-shadow:inset 0 0 0 4px #a00; }
-  .sq.chk.last { box-shadow:inset 0 0 0 4px #a00, inset 0 0 0 7px #d4a017; }
-  .sq.tgt::before { content:""; width:28%; height:28%; border-radius:50%; background:rgba(0,0,0,.6); position:absolute; }
-  .w { color:#fff; text-shadow:0 0 2px #000,0 0 2px #000,0 0 2px #000; } .b { color:#111; }
-  .coord { position:absolute; font-size:12px; font-weight:600; color:#222; line-height:1; } .coord.f { right:2px; bottom:1px; } .coord.r { left:2px; top:1px; }
+  .sq.sel:not(.last) { box-shadow:var(--sel-sh); }
+  .sq.chk { background:var(--chk); box-shadow:var(--chk-sh); }
+  .sq.chk.last { box-shadow:var(--chklast-sh); }
+  .sq.tgt::before { content:""; width:28%; height:28%; border-radius:50%; background:var(--tgt); box-shadow:var(--tgt-sh); position:absolute; }
+  .w { color:var(--wfill); text-shadow:0 0 2px var(--wline),0 0 2px var(--wline),0 0 2px var(--wline); } .b { color:var(--bfill); }
+  .coord { position:absolute; font-size:12px; font-weight:600; color:var(--coord-l); line-height:1; }
+  .sq.d .coord { color:var(--coord-d); } .sq.d.last .coord, .sq.chk .coord { color:var(--coord-x); } .sq.sel .coord { color:var(--coord-l); } .coord.f { right:2px; bottom:1px; } .coord.r { left:2px; top:1px; }
+  .tl { display:flex; align-items:center; gap:6px; font-size:.9rem; } #theme { min-height:44px; }
   #controls { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
   #chat { margin-top:12px; max-width:560px; }
   #chat-log { height:7rem; overflow-y:auto; font-size:.9rem; padding:6px 8px; border:1px solid #444; border-radius:6px; background:#1a1a1a; }
@@ -83,6 +106,7 @@
       <button id="resign">Resign</button>
       <button id="rematch" hidden>Rematch</button>
       <button id="mute" aria-pressed="false">Sound</button>
+      <label for="theme" class="tl">Board theme <select id="theme"><option value="classic">Classic</option><option value="green">Green</option><option value="bluegrey">Blue-grey</option><option value="contrast">High contrast</option></select></label>
     </div>
     <div id="chat"><div id="chat-log" role="log" aria-label="Chat"></div><form id="chat-form"><input id="chat-text" maxlength="200" placeholder="Say something" aria-label="Chat message" autocomplete="off"><button>Send</button></form></div>
     <div id="count" aria-live="off"></div>
@@ -127,6 +151,13 @@ function addChat(m) {
   while (log.children.length > 50) log.firstChild.remove();
   log.scrollTop = log.scrollHeight;
 }
+const THEMES = ['classic','green','bluegrey','contrast'];
+(function () {
+  const sel = $('theme'); let t = document.documentElement.dataset.theme;
+  if (!THEMES.includes(t)) { t = 'classic'; document.documentElement.dataset.theme = t; }
+  sel.value = t;
+  sel.addEventListener('change', () => { document.documentElement.dataset.theme = sel.value; try { localStorage.setItem('chess-theme', sel.value); } catch {} });
+})();
 function setMute() { $('mute').setAttribute('aria-pressed', String(!muted)); } // pressed = sound on
 
 function connect(code, spectate) {
