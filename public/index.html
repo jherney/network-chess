@@ -296,7 +296,7 @@ function click(name) {
   if (moves[0].promotion) {
     const dlg = $('promo');
     dlg.onclick = e => { const p = e.target.dataset?.p; if (p) { dlg.close(); send({ type:'move', from:sel, to:name, promotion:p }); } };
-    dlg.oncancel = () => { sel = null; render(); };
+    dlg.oncancel = () => {}; // Esc just closes the dialog: no move is sent and the pawn stays selected
     dlg.showModal();
   } else send({ type:'move', from:sel, to:name });
 }

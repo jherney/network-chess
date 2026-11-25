@@ -185,7 +185,7 @@ export class Game {
   }
 }
 
-export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, maxSpectators = 20 } = {}) {
+export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, maxSpectators = 20, engine = createEngineWorker() } = {}) {
   const server = http.createServer((req, res) => {
     const url = req.url.split('?')[0];
     if (url === '/rooms') { // the lobby's list: every room with its state
@@ -210,7 +210,6 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
     s.send(text);
   };
   const perIp = new Map();
-  const engine = createEngineWorker();
   server.on('close', () => engine.close());
   // Think in the worker; apply the result only if the room and position are still the ones it was asked about.
   const think = room => {
