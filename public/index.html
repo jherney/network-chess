@@ -7,10 +7,15 @@
 <style>
   :root { --light:#f0d9b5; --dark:#b58863; --sel:#f6f669; --bg:#262421; --fg:#eee; }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--fg); font-family:system-ui,sans-serif; display:flex; justify-content:center; padding:16px; }
+  html { touch-action: manipulation; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:system-ui,sans-serif; display:flex; justify-content:center; padding:16px; padding-left:max(16px,env(safe-area-inset-left)); padding-right:max(16px,env(safe-area-inset-right)); padding-bottom:max(16px,env(safe-area-inset-bottom)); padding-top:max(16px,env(safe-area-inset-top)); }
   main { width:100%; max-width:560px; }
   h1 { font-size:1.2rem; margin:0 0 12px; }
-  #lobby { display:flex; flex-wrap:wrap; gap:8px; }
+  #lobby { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  #lobby label { flex:1 0 100%; font-weight:600; }
+  #lobby .help { flex:1 0 100%; margin:0; font-size:.85rem; color:#bbb; }
+  #lobby-err { flex:1 0 100%; margin:0; color:#ff8a8a; font-weight:600; }
+  #lobby button[type=submit] { min-height:44px; }
   select { font:inherit; padding:8px; border-radius:6px; border:1px solid #555; background:#3a3733; color:var(--fg); }
   .clock { font:600 1.1rem monospace; padding:4px 8px; border-radius:4px; background:#3a3733; } .clock.run { background:#5a7d2a; } .clock.low { color:#f66; }
   .bar { display:flex; align-items:center; justify-content:space-between; min-height:2.2rem; margin:6px 0; gap:8px; }
@@ -23,60 +28,75 @@
   #room-list li { display:flex; align-items:center; gap:8px; padding:6px 10px; background:#33302c; border-radius:6px; }
   #room-list span { flex:1; } #room-list small { color:#aaa; }
   #status { margin:12px 0; min-height:1.5em; font-weight:600; }
-  #board { display:grid; grid-template-columns:repeat(8,1fr); aspect-ratio:1; width:100%; border:2px solid #111; user-select:none; }
+  .rw { display:contents; }
+  #board { display:grid; grid-template-columns:repeat(8,1fr); grid-template-rows:repeat(8,1fr); aspect-ratio:1; width:100%; border:2px solid #111; user-select:none; }
   .sq { border:0; padding:0; font-family:inherit; display:flex; align-items:center; justify-content:center; font-size:min(8vw,46px); line-height:1; position:relative; cursor:pointer; }
   .sq:focus-visible { outline:3px solid #36f; outline-offset:-3px; z-index:1; }
   .sq.l { background:var(--light); } .sq.d { background:var(--dark); }
   .sq.l.last { background:#cdd26a; } .sq.d.last { background:#aaa23a; }
+  .sq.last { box-shadow:inset 0 0 0 4px #d4a017; }
   .sq.sel { background:var(--sel); }
-  .sq.chk { background:#e55; }
-  .sq.tgt::before { content:""; width:28%; height:28%; border-radius:50%; background:rgba(0,0,0,.28); position:absolute; }
+  .sq.chk { background:#e55; box-shadow:inset 0 0 0 4px #a00; }
+  .sq.chk.last { box-shadow:inset 0 0 0 4px #a00, inset 0 0 0 7px #d4a017; }
+  .sq.tgt::before { content:""; width:28%; height:28%; border-radius:50%; background:rgba(0,0,0,.6); position:absolute; }
   .w { color:#fff; text-shadow:0 0 2px #000,0 0 2px #000,0 0 2px #000; } .b { color:#111; }
-  .coord { position:absolute; font-size:10px; color:#000a; } .coord.f { right:2px; bottom:1px; } .coord.r { left:2px; top:1px; }
+  .coord { position:absolute; font-size:12px; font-weight:600; color:#222; line-height:1; } .coord.f { right:2px; bottom:1px; } .coord.r { left:2px; top:1px; }
   #controls { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
   #chat { margin-top:12px; max-width:560px; }
   #chat-log { height:7rem; overflow-y:auto; font-size:.9rem; padding:6px 8px; border:1px solid #444; border-radius:6px; background:#1a1a1a; }
   #chat-log b { color:#9cf; }
   #chat-form { display:flex; gap:6px; margin-top:6px; }
   #chat-text { flex:1; min-width:0; }
+  #controls button { min-height:44px; }
+  #room-list button { min-height:44px; }
   #count { margin-top:12px; font-size:.9rem; color:#bbb; }
   #moves { margin-top:4px; font-family:monospace; font-size:.9rem; color:#bbb; }
   dialog { background:#3a3733; color:var(--fg); border:1px solid #666; border-radius:8px; }
   dialog button { font-size:2rem; }
+  #promo button { min-width:56px; min-height:56px; }
+  #resign-dlg p { margin:0 0 12px; font-weight:600; } #resign-dlg .row { display:flex; gap:8px; } #resign-dlg button { min-height:44px; }
+  #moves { list-style:none; padding:0; margin:4px 0 0; display:flex; flex-wrap:wrap; gap:0 .6em; } #moves li { display:inline; }
+  @media (max-width:480px) {
+    body { padding:8px; padding-left:max(8px,env(safe-area-inset-left)); padding-right:max(8px,env(safe-area-inset-right)); padding-bottom:max(8px,env(safe-area-inset-bottom)); padding-top:max(8px,env(safe-area-inset-top)); }
+    #lobby select { flex:1 1 40%; min-height:44px; } #lobby input { min-height:44px; }
+    #lobby button[type=submit] { flex:1 0 100%; }
+    #board { border-width:1px; }
+  }
   [hidden] { display:none !important; }
 </style>
 </head>
 <body>
 <main>
   <h1>LAN Chess</h1>
-  <form id="lobby"><input id="room" placeholder="Room code" title="Both players enter the same code" maxlength="12" autofocus><select id="minutes" aria-label="Time per side (used when creating a room)"><option value="0">Untimed</option><option value="1">1 min</option><option value="3">3 min</option><option value="5">5 min</option><option value="10" selected>10 min</option><option value="15">15 min</option></select><select id="increment" aria-label="Increment per move (used when creating a room)"><option value="0" selected>+0 s</option><option value="2">+2 s</option><option value="3">+3 s</option><option value="5">+5 s</option><option value="10">+10 s</option></select><select id="vs" aria-label="Opponent (used when creating a room)"><option value="">vs a person</option><option value="easy">vs computer: easy</option><option value="medium">vs computer: medium</option><option value="hard">vs computer: hard</option></select><select id="play" aria-label="Your colour against the computer" hidden><option value="r">Random colour</option><option value="w">Play White</option><option value="b">Play Black</option></select><button>Join</button></form>
+  <form id="lobby"><label for="room">Room code</label><input id="room" placeholder="Room code" title="Both players enter the same code" maxlength="12" autofocus aria-describedby="room-help"><p class="help" id="room-help">Both players enter the same code. Time and opponent settings apply when you create a room.</p><p id="lobby-err" role="alert" hidden></p><select id="minutes" aria-label="Time per side (used when creating a room)"><option value="0">Untimed</option><option value="1">1 min</option><option value="3">3 min</option><option value="5">5 min</option><option value="10" selected>10 min</option><option value="15">15 min</option></select><select id="increment" aria-label="Increment per move (used when creating a room)"><option value="0" selected>+0 s</option><option value="2">+2 s</option><option value="3">+3 s</option><option value="5">+5 s</option><option value="10">+10 s</option></select><select id="vs" aria-label="Opponent (used when creating a room)"><option value="">vs a person</option><option value="easy">vs computer: easy</option><option value="medium">vs computer: medium</option><option value="hard">vs computer: hard</option></select><select id="play" aria-label="Your colour against the computer" hidden><option value="r">Random colour</option><option value="w">Play White</option><option value="b">Play Black</option></select><button type="submit">Join or create room</button></form>
   <section id="rooms" aria-label="Open rooms" hidden><h2>Open rooms</h2><ul id="room-list"></ul></section>
   <div id="game" hidden>
-    <div id="status" role="status" aria-live="polite"></div>
-    <div class="bar"><span class="cap" id="cap-top"></span><span class="clock" id="ck-top"></span></div>
-    <div id="board" aria-label="Chess board"></div>
-    <div class="bar"><span class="cap" id="cap-bot"></span><span class="clock" id="ck-bot"></span></div>
-    <div id="controls">
+    <div id="status" role="status"></div>
+    <div class="bar"><span class="cap" id="cap-top" role="img"></span><span class="clock" id="ck-top" role="timer" aria-live="off"></span></div>
+    <div id="board" role="grid" aria-label="Chess board"></div>
+    <div class="bar"><span class="cap" id="cap-bot" role="img"></span><span class="clock" id="ck-bot" role="timer" aria-live="off"></span></div>
+    <div id="controls" role="group" aria-label="Game controls">
       <button id="offer">Offer draw</button>
       <button id="accept" hidden>Accept draw</button>
       <button id="decline" hidden>Decline</button>
       <button id="claim" hidden>Claim draw</button>
       <button id="resign">Resign</button>
       <button id="rematch" hidden>Rematch</button>
-      <button id="mute" aria-pressed="false">Sound: on</button>
+      <button id="mute" aria-pressed="false">Sound</button>
     </div>
-    <div id="chat"><div id="chat-log" role="log" aria-live="polite" aria-label="Chat"></div><form id="chat-form"><input id="chat-text" maxlength="200" placeholder="Say something" aria-label="Chat message" autocomplete="off"><button>Send</button></form></div>
-    <div id="count"></div>
-    <div id="moves"></div>
+    <div id="chat"><div id="chat-log" role="log" aria-label="Chat"></div><form id="chat-form"><input id="chat-text" maxlength="200" placeholder="Say something" aria-label="Chat message" autocomplete="off"><button>Send</button></form></div>
+    <div id="count" aria-live="off"></div>
+    <ol id="moves" aria-label="Moves" aria-live="off"></ol>
   </div>
-  <dialog id="promo"><button data-p="q">♛</button><button data-p="r">♜</button><button data-p="b">♝</button><button data-p="n">♞</button></dialog>
+  <dialog id="promo" aria-label="Promote pawn to"><button data-p="q" aria-label="Queen" autofocus>♛</button><button data-p="r" aria-label="Rook">♜</button><button data-p="b" aria-label="Bishop">♝</button><button data-p="n" aria-label="Knight">♞</button></dialog>
+  <dialog id="resign-dlg" aria-labelledby="resign-q"><p id="resign-q">Resign this game?</p><div class="row"><button id="keep" type="button" autofocus>Keep playing</button><button id="resign-ok" type="button">Resign</button></div></dialog>
 </main>
 <script>
 const PIECE = { k:'king', q:'queen', r:'rook', b:'bishop', n:'knight', p:'pawn' };
 const ORDER = ['q','r','b','n','p'];
 const GLYPH = { k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟' };
 const $ = id => document.getElementById(id);
-let ws, st = null, color = null, sel = null, room = '';
+let ws, st = null, color = null, sel = null, room = '', focusSq = null, wasOffered = false;
 
 // Move sounds: tiny synthesized tones, no audio files. The kind comes from the newest move's SAN.
 let audio = null, muted = false;
@@ -107,7 +127,7 @@ function addChat(m) {
   while (log.children.length > 50) log.firstChild.remove();
   log.scrollTop = log.scrollHeight;
 }
-function setMute() { $('mute').textContent = muted ? 'Sound: off' : 'Sound: on'; $('mute').setAttribute('aria-pressed', muted); }
+function setMute() { $('mute').setAttribute('aria-pressed', String(!muted)); } // pressed = sound on
 
 function connect(code, spectate) {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
@@ -118,12 +138,12 @@ function connect(code, spectate) {
     else if (m.type === 'state') { if (!st || st.fen !== m.fen) sel = null; if (st) { const ended = !st.result && !!m.result; if (m.history.length === st.history.length + 1) sound(m.history.at(-1), ended); else if (ended) sound('', true); } st = m; clockAt = Date.now(); color = m.you; render(); }
     else if (m.type === 'chatlog') { $('chat-log').textContent = ''; m.log.forEach(addChat); }
     else if (m.type === 'chat') { addChat(m); if (m.from !== mine()) sound('', false, true); }
-    else if (m.type === 'error') { if (!st) { alert(m.message); ws.close(); listRooms(); } else $('status').textContent = m.message; }
+    else if (m.type === 'error') { if (!st) { const e = $('lobby-err'); e.textContent = m.message; e.hidden = false; ws.close(); listRooms(); } else setStatus(m.message); }
   };
-  ws.onclose = () => { if (st) $('status').textContent = 'Disconnected — reload to rejoin.'; };
+  ws.onclose = () => { if (st) setStatus('Disconnected — reload to rejoin.'); };
 }
 $('vs').onchange = () => { $('play').hidden = !$('vs').value; };
-$('lobby').onsubmit = e => { e.preventDefault(); const c = $('room').value.trim().toUpperCase(); if (c) connect(c); };
+$('lobby').onsubmit = e => { e.preventDefault(); const c = $('room').value.trim().toUpperCase(); $('lobby-err').hidden = true; if (c) connect(c); };
 
 // The lobby's open-rooms list: join a room with a free seat, or watch any room.
 const clockText = r => r.minutes ? `${r.minutes} min${r.increment ? ` +${r.increment} s` : ''}` : 'untimed';
@@ -156,7 +176,11 @@ $('offer').onclick = () => send({ type:'action', action:'offer' });
 $('accept').onclick = () => send({ type:'action', action:'accept' });
 $('decline').onclick = () => send({ type:'action', action:'decline' });
 $('claim').onclick = () => send({ type:'action', action:'claim' });
-$('resign').onclick = () => { if (confirm('Resign?')) send({ type:'action', action:'resign' }); };
+$('resign').onclick = () => $('resign-dlg').showModal();
+$('keep').onclick = () => $('resign-dlg').close();
+$('resign-ok').onclick = () => { $('resign-dlg').close(); send({ type:'action', action:'resign' }); };
+$('resign-dlg').onclose = () => $('resign').focus();
+function setStatus(s) { const el = $('status'); if (el.textContent !== s) el.textContent = s; }
 $('rematch').onclick = () => send({ type:'rematch' });
 $('chat-form').onsubmit = e => { e.preventDefault(); const t = $('chat-text').value.trim(); if (t) send({ type:'chat', text:t }); $('chat-text').value = ''; };
 $('mute').onclick = () => { muted = !muted; try { localStorage.setItem('chess-muted', muted ? '1' : '0'); } catch {} setMute(); };
@@ -184,14 +208,19 @@ function render() {
   const board = $('board');
   const focused = board.contains(document.activeElement) ? document.activeElement.dataset.sq : null;
   board.replaceChildren();
+  let rowEl = null;
   const rows = st.fen.split(' ')[0].split('/').map(row => [...row].flatMap(ch => /\d/.test(ch) ? Array(+ch).fill(null) : [ch]));
-  const flip = color === 'b'; // spectators see White at the bottom
+  const flip = color === 'b';
+  const firstSq = squareName(flip ? 7 : 0, flip ? 7 : 0);
+  const rowsHave = n => /^[a-h][1-8]$/.test(n); // spectators see White at the bottom
   const targets = sel ? st.legal.filter(m => m.from === sel).map(m => m.to) : [];
   for (let i = 0; i < 64; i++) {
     const r = flip ? 7 - (i >> 3) : i >> 3, f = flip ? 7 - (i & 7) : i & 7;
     const name = squareName(r, f), p = rows[r][f];
+    if (!(i & 7)) { rowEl = document.createElement('div'); rowEl.setAttribute('role', 'row'); rowEl.className = 'rw'; board.append(rowEl); }
     const d = document.createElement('button');
-    d.type = 'button'; d.dataset.sq = name;
+    d.type = 'button'; d.setAttribute('role', 'gridcell'); d.setAttribute('aria-selected', String(name === sel));
+    d.tabIndex = name === (focusSq && rowsHave(focusSq) ? focusSq : firstSq) ? 0 : -1; d.dataset.sq = name;
     d.className = 'sq ' + ((r + f) % 2 ? 'd' : 'l');
     if (st.last && (name === st.last.from || name === st.last.to)) d.classList.add('last');
     if (name === sel) d.classList.add('sel');
@@ -205,30 +234,36 @@ function render() {
     if (i >> 3 === 7) d.insertAdjacentHTML('beforeend', `<span class="coord f">${'abcdefgh'[f]}</span>`);
     const target = targets.includes(name);
     d.setAttribute('aria-label', `${name}${p ? ', ' + (p === p.toUpperCase() ? 'white ' : 'black ') + PIECE[p.toLowerCase()] : ', empty'}${name === sel ? ', selected' : ''}${target ? ', legal move' : ''}`);
-    d.onclick = () => click(name);
-    board.append(d);
+    d.onclick = () => { focusSq = name; click(name); };
+    rowEl.append(d);
   }
   if (focused) board.querySelector(`[data-sq="${focused}"]`)?.focus();
+  else if (!board.querySelector('[tabindex="0"]')) board.querySelector('.sq')?.setAttribute('tabindex', '0');
   const names = { w:'White', b:'Black' };
+  const offered = !!st.drawOffer && st.drawOffer !== color && !!color;
   let s;
   if (st.result) s = st.result.winner ? `${names[st.result.winner]} wins by ${st.result.reason}` : `Draw — ${st.result.reason}`;
   else if (!color) s = `Watching room ${room}: ${names[st.turn]} to move${st.check ? ' — check!' : ''}`;
   else if (!st.opponent) s = `You are ${names[color]}. Waiting for opponent to connect — room ${room}`;
   else s = (st.turn === color ? 'Your move' : st.vs ? "Computer's move" : "Opponent's move") + ` (${names[color]})` + (st.check ? ' — check!' : '');
-  $('status').textContent = s;
+  if (offered && !st.result) s = 'Opponent offers a draw — accept or decline';
+  setStatus(s);
   drawClocks();
   const mine = color || 'w'; // spectators see White at the bottom
   for (const [id, c] of [['cap-top', mine === 'w' ? 'b' : 'w'], ['cap-bot', mine]]) {
     const types = [...st.captured[c]].sort((x, y) => ORDER.indexOf(x) - ORDER.indexOf(y)); // the pieces c has taken, most valuable first
     const el = $(id);
     el.replaceChildren(...types.map(t => { const s = document.createElement('span'); s.className = c === 'w' ? 'b' : 'w'; s.textContent = GLYPH[t] + '\uFE0E'; return s; }));
-    el.setAttribute('aria-label', types.length ? `${names[c]} has captured: ${types.map(t => PIECE[t]).join(', ')}` : '');
+    el.setAttribute('aria-label', `${names[c]} has captured: ${types.length ? types.map(t => PIECE[t]).join(', ') : 'nothing'}`);
+    el.hidden = !types.length;
   }
   $('controls').hidden = !color; // spectators only watch
-  const over = !!st.result, offered = st.drawOffer && st.drawOffer !== color;
+  const over = !!st.result;
   $('offer').hidden = !!st.vs; // the computer never accepts a draw
   $('offer').disabled = over || !st.opponent || !!st.drawOffer;
   $('accept').hidden = $('decline').hidden = !offered || over;
+  if (offered && !over && !wasOffered) $('accept').focus();
+  wasOffered = offered && !over;
   $('claim').hidden = !st.claimable;
   $('resign').disabled = over;
   $('rematch').hidden = !over;
@@ -236,8 +271,21 @@ function render() {
   $('rematch').textContent = st.rematch.includes(color) ? 'Waiting for opponent…' : st.rematch.length ? 'Accept rematch' : 'Rematch (swap colours)';
   const n = st.history.length;
   $('count').textContent = n ? `Move ${Math.ceil(n / 2)} · ${n} ${n === 1 ? 'half-move' : 'half-moves'}` : 'No moves yet';
-  $('moves').textContent = st.history.map((m, i) => i % 2 ? m : `${i / 2 + 1}. ${m}`).join(' ');
+  const lis = [];
+  for (let i = 0; i < st.history.length; i += 2) { const li = document.createElement('li'); li.textContent = `${i / 2 + 1}. ${st.history[i]}${st.history[i + 1] ? ' ' + st.history[i + 1] : ''}`; lis.push(li); }
+  $('moves').replaceChildren(...lis);
 }
+
+$('board').addEventListener('keydown', e => {
+  const d = { ArrowLeft:[0,-1], ArrowRight:[0,1], ArrowUp:[-1,0], ArrowDown:[1,0] }[e.key];
+  const cur = e.target.closest?.('.sq');
+  if (!d || !cur) return;
+  const cells = [...$('board').querySelectorAll('.sq')], i = cells.indexOf(cur);
+  const r = Math.min(7, Math.max(0, (i >> 3) + d[0])), f = Math.min(7, Math.max(0, (i & 7) + d[1]));
+  e.preventDefault();
+  cells.forEach(c => c.tabIndex = -1);
+  const nx = cells[r * 8 + f]; nx.tabIndex = 0; focusSq = nx.dataset.sq; nx.focus();
+});
 
 function click(name) {
   if (!st || st.result || !color) return;
@@ -248,6 +296,7 @@ function click(name) {
   if (moves[0].promotion) {
     const dlg = $('promo');
     dlg.onclick = e => { const p = e.target.dataset?.p; if (p) { dlg.close(); send({ type:'move', from:sel, to:name, promotion:p }); } };
+    dlg.oncancel = () => { sel = null; render(); };
     dlg.showModal();
   } else send({ type:'move', from:sel, to:name });
 }
