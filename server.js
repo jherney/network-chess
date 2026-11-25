@@ -55,6 +55,9 @@ export class Game {
     this.chess = new Chess();
     this.result = null; // { winner: 'w'|'b'|null, reason }
     this.drawOffer = null;
+    this.takeback = null; // colour of the player asking to take back their last move
+    this.tbDeclined = { w: 0, b: 0 }; // requests declined this game, per requester
+    this.snaps = []; // clock values (ms) before each ply, so a takeback restores them exactly
     this.rematchVotes = new Set();
     this.time = { w: this.minutes * 60_000, b: this.minutes * 60_000 }; // ms left, as of `since`
     this.since = null; // when the side to move started thinking; null = clock not running
@@ -121,12 +124,15 @@ export class Game {
     this.expire();
     if (this.result || this.chess.turn() !== color) return 'not your turn';
     const left = this.remaining()[color];
+    const before = { ...this.remaining(), running: this.since !== null };
     try { this.chess.move({ from, to, promotion }); } catch { return 'illegal move'; }
+    this.snaps.push(before);
     if (this.minutes) { // clock starts after White's first move, which earns no increment
       this.time[color] = left + (this.since === null ? 0 : this.increment * 1000);
       this.since = this.now();
     }
     this.drawOffer = null;
+    this.takeback = null; // the position the request was about is gone
     this.result = this.autoEnd();
     if (this.result) this.since = null;
     return null;
@@ -134,6 +140,22 @@ export class Game {
   // Draw may be claimed on threefold repetition (FIDE 9.2) or 50 moves per side (9.3).
   claimable() {
     return !this.result && (maxRepetition(this.chess) >= 3 || halfmoves(this.chess) >= 100);
+  }
+  // Plies a takeback by `color` would undo (1 if they just moved, 2 if the opponent replied), or an error text.
+  takebackPlies(color) {
+    if (color !== 'w' && color !== 'b') return 'spectators cannot play';
+    const h = this.chess.history({ verbose: true });
+    const n = this.chess.turn() === color ? 2 : 1;
+    if (h.length < n || h[h.length - n].color !== color || this.snaps.length !== h.length) return 'you have no move to take back';
+    return n;
+  }
+  // Undo n plies; the clock goes back to what it showed before the first undone ply and restarts for that side.
+  undo(n) {
+    for (let i = 0; i < n; i++) this.chess.undo();
+    const snap = this.snaps[this.snaps.length - n];
+    this.snaps.length -= n;
+    if (this.minutes) { this.time = { w: snap.w, b: snap.b }; this.since = snap.running ? this.now() : null; }
+    this.drawOffer = null; this.takeback = null;
   }
   act(color, type) {
     this.expire(); // a fallen flag ends the game before any resign, claim or draw can
@@ -145,6 +167,20 @@ export class Game {
     } else if (type === 'offer') {
       if (this.computer) return 'the computer declines a draw';
       this.drawOffer = color;
+    }
+    else if (type === 'takeback') {
+      if (this.takeback) return 'a takeback is already requested';
+      if (this.tbDeclined[color] >= 3) return 'takeback limit reached (3 declined)';
+      const n = this.takebackPlies(color);
+      if (typeof n === 'string') return n;
+      if (this.computer) this.undo(n); // the computer never refuses
+      else this.takeback = color;
+    }
+    else if (type === 'tbaccept' || type === 'tbdecline') {
+      if (color !== 'w' && color !== 'b') return 'spectators cannot play';
+      if (!this.takeback || this.takeback === color) return 'no takeback to answer';
+      if (type === 'tbdecline') { this.tbDeclined[this.takeback]++; this.takeback = null; }
+      else this.undo(this.chess.turn() === this.takeback ? 2 : 1);
     }
     else if (type === 'accept' && this.drawOffer && this.drawOffer !== color) this.result = { winner: null, reason: 'draw agreed' };
     else if (type === 'decline') this.drawOffer = null;
@@ -178,6 +214,7 @@ export class Game {
       type: 'state', you: color, ...this.trail(), fen: c.fen(), turn: c.turn(), check: c.inCheck(),
       history: c.history(), result: this.result, drawOffer: this.drawOffer,
       claimable: this.claimable(), opponent: color === null ? this.online.w && this.online.b : this.online[color === 'w' ? 'b' : 'w'],
+      takeback: { pending: this.result ? null : this.takeback, left: { w: 3 - this.tbDeclined.w, b: 3 - this.tbDeclined.b }, can: !this.result && !this.takeback && color !== null && this.tbDeclined[color] < 3 && typeof this.takebackPlies(color) === 'number' },
       rematch: [...this.rematchVotes], vs: this.computer?.level ?? null,
       clock: this.minutes ? { ...this.remaining(), running: this.since !== null && !this.result ? c.turn() : null } : null,
       legal: mine ? c.moves({ verbose: true }).map(m => ({ from: m.from, to: m.to, promotion: m.promotion })) : [],
