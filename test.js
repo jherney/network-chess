@@ -44,6 +44,11 @@ assert.equal(g.view('w').clock.running, null);
 g = new Game(1, now); t = 0; play(g, [['e2','e4']]); g.chess.load('k7/8/8/8/8/8/8/K7 b - - 0 1'); t = 61000; // black flags, White has bare king
 assert.ok(g.expire()); assert.equal(g.result.winner, null);
 assert.equal(new Game(0).view('w').clock, null);
+g = new Game(1, now, 3); t = 0; // increment: none for White's first move, +3 s after each later move
+play(g, [['e2','e4']]); assert.equal(g.time.w, 60000);
+t = 4000; play(g, [['e7','e5']]); assert.equal(g.time.b, 59000); // 60 - 4 + 3
+t = 6000; play(g, [['g1','f3']]); assert.equal(g.time.w, 61000); // White's clock ran 4000 to 6000: 60 - 2 + 3
+
 
 // End-to-end over websockets
 const server = createServer({ roomIdleMs: 50, heartbeatMs: 100 });

@@ -37,7 +37,7 @@
 <body>
 <main>
   <h1>LAN Chess</h1>
-  <form id="lobby"><input id="room" placeholder="Room code (same for both players)" maxlength="12" autofocus><select id="minutes" aria-label="Time per side (used when creating a room)"><option value="0">Untimed</option><option value="1">1 min</option><option value="3">3 min</option><option value="5">5 min</option><option value="10" selected>10 min</option><option value="15">15 min</option></select><button>Join</button></form>
+  <form id="lobby"><input id="room" placeholder="Room code" title="Both players enter the same code" maxlength="12" autofocus><select id="minutes" aria-label="Time per side (used when creating a room)"><option value="0">Untimed</option><option value="1">1 min</option><option value="3">3 min</option><option value="5">5 min</option><option value="10" selected>10 min</option><option value="15">15 min</option></select><select id="increment" aria-label="Increment per move (used when creating a room)"><option value="0" selected>+0 s</option><option value="2">+2 s</option><option value="3">+3 s</option><option value="5">+5 s</option><option value="10">+10 s</option></select><button>Join</button></form>
   <div id="game" hidden>
     <div id="status" role="status" aria-live="polite"></div>
     <div id="clocks" hidden><span class="clock" id="ck-top"></span><span class="clock" id="ck-bot"></span></div>
@@ -62,7 +62,7 @@ let ws, st = null, color = null, sel = null, room = '';
 
 function connect(code) {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
-  ws.onopen = () => ws.send(JSON.stringify({ type:'join', room:code, minutes:+$('minutes').value, token: localStorage.getItem('chess-token-' + code) || undefined }));
+  ws.onopen = () => ws.send(JSON.stringify({ type:'join', room:code, minutes:+$('minutes').value, increment:+$('increment').value, token: localStorage.getItem('chess-token-' + code) || undefined }));
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
     if (m.type === 'joined') { color = m.color; room = m.room; localStorage.setItem('chess-token-' + m.room, m.token); $('lobby').hidden = true; $('game').hidden = false; }
