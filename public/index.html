@@ -94,7 +94,8 @@
   <form id="lobby"><label for="room">Room code</label><input id="room" placeholder="Room code" title="Both players enter the same code" maxlength="12" autofocus aria-describedby="room-help"><p class="help" id="room-help">Both players enter the same code. Time and opponent settings apply when you create a room.</p><p id="lobby-err" role="alert" hidden></p><select id="minutes" aria-label="Time per side (used when creating a room)"><option value="0">Untimed</option><option value="1">1 min</option><option value="3">3 min</option><option value="5">5 min</option><option value="10" selected>10 min</option><option value="15">15 min</option></select><select id="increment" aria-label="Increment per move (used when creating a room)"><option value="0" selected>+0 s</option><option value="2">+2 s</option><option value="3">+3 s</option><option value="5">+5 s</option><option value="10">+10 s</option></select><select id="vs" aria-label="Opponent (used when creating a room)"><option value="">vs a person</option><option value="easy">vs computer: easy</option><option value="medium">vs computer: medium</option><option value="hard">vs computer: hard</option></select><select id="play" aria-label="Your colour against the computer" hidden><option value="r">Random colour</option><option value="w">Play White</option><option value="b">Play Black</option></select><button type="submit">Join or create room</button></form>
   <section id="rooms" aria-label="Open rooms" hidden><h2>Open rooms</h2><ul id="room-list"></ul></section>
   <div id="game" hidden>
-    <div id="status" role="status"></div>
+    <div id="status" role="status" aria-live="polite"></div>
+    <div id="reconnect-actions" hidden><button id="to-lobby" type="button">Back to lobby</button></div>
     <div class="bar"><span class="cap" id="cap-top" role="img"></span><span class="clock" id="ck-top" role="timer" aria-live="off"></span></div>
     <div id="board" role="grid" aria-label="Chess board"></div>
     <div class="bar"><span class="cap" id="cap-bot" role="img"></span><span class="clock" id="ck-bot" role="timer" aria-live="off"></span></div>
@@ -105,6 +106,7 @@
       <button id="claim" hidden>Claim draw</button>
       <button id="resign">Resign</button>
       <button id="rematch" hidden>Rematch</button>
+      <button id="leave" type="button">Leave</button>
       <button id="mute" aria-pressed="false">Sound</button>
       <label for="theme" class="tl">Board theme <select id="theme"><option value="classic">Classic</option><option value="green">Green</option><option value="bluegrey">Blue-grey</option><option value="contrast">High contrast</option></select></label>
     </div>
@@ -160,19 +162,58 @@ const THEMES = ['classic','green','bluegrey','contrast'];
 })();
 function setMute() { $('mute').setAttribute('aria-pressed', String(!muted)); } // pressed = sound on
 
-function connect(code, spectate) {
-  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
-  ws.onopen = () => ws.send(JSON.stringify({ type:'join', room:code, spectate, minutes:+$('minutes').value, increment:+$('increment').value, vs:$('vs').value || undefined, play:$('play').value, token: localStorage.getItem('chess-token-' + code) || undefined }));
-  ws.onmessage = ev => {
+let target = null, retryTimer = null, retries = 0, stopped = false, oppGone = false, backUntil = 0;
+const BACKOFF = [1000, 2000, 4000, 10000];
+function reconnectUI(on) { $('reconnect-actions').hidden = !on; }
+function toLobby() {
+  clearTimeout(retryTimer); target = null; stopped = false; retries = 0; st = null; sel = null; color = null; oppGone = false;
+  if (ws) { ws.onclose = null; try { ws.close(); } catch {} ws = null; }
+  $('chat-log').textContent = ''; reconnectUI(false);
+  $('game').hidden = true; $('lobby').hidden = $('rooms').hidden = false; listRooms();
+}
+function retryNow() {
+  if (!target || stopped || (ws && ws.readyState <= 1)) return;
+  clearTimeout(retryTimer); connect(target.code, target.spectate, true);
+}
+function scheduleRetry() {
+  if (!target || stopped) return;
+  const d = BACKOFF[Math.min(retries++, BACKOFF.length - 1)];
+  setStatus(`Reconnecting… retry in ${d / 1000} s${st?.clock ? ' (the clock is running)' : ''}`);
+  clearTimeout(retryTimer); retryTimer = setTimeout(retryNow, d);
+}
+function connect(code, spectate, rejoin) {
+  const sock = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
+  if (!rejoin) { target = { code, spectate: !!spectate }; stopped = false; retries = 0; }
+  sock.onopen = () => sock.send(JSON.stringify({ type:'join', room:code, spectate, rejoin: rejoin || undefined, minutes:+$('minutes').value, increment:+$('increment').value, vs:$('vs').value || undefined, play:$('play').value, token: localStorage.getItem('chess-token-' + code) || undefined }));
+  sock.onmessage = ev => {
+    if (sock !== ws) return;
     const m = JSON.parse(ev.data);
-    if (m.type === 'joined') { color = m.color; room = m.room; localStorage.setItem('chess-token-' + m.room, m.token); $('lobby').hidden = $('rooms').hidden = true; $('game').hidden = false; }
-    else if (m.type === 'state') { if (!st || st.fen !== m.fen) sel = null; if (st) { const ended = !st.result && !!m.result; if (m.history.length === st.history.length + 1) sound(m.history.at(-1), ended); else if (ended) sound('', true); } st = m; clockAt = Date.now(); color = m.you; render(); }
+    if (m.type === 'joined') {
+      st = null; sel = null; oppGone = false; backUntil = 0; retries = 0; reconnectUI(false); $('chat-log').textContent = '';
+      color = m.color; room = m.room; if (m.token) localStorage.setItem('chess-token-' + m.room, m.token); $('lobby').hidden = $('rooms').hidden = true; $('game').hidden = false;
+    }
+    else if (m.type === 'state') {
+      if (!st || st.fen !== m.fen) sel = null;
+      if (st) { const ended = !st.result && !!m.result; if (m.history.length === st.history.length + 1) sound(m.history.at(-1), ended); else if (ended) sound('', true); }
+      if (st && st.opponent && !m.opponent) { oppGone = true; backUntil = 0; }
+      else if (oppGone && m.opponent) { oppGone = false; backUntil = Date.now() + 5000; setTimeout(() => st && render(), 5100); }
+      else if (!st && !m.opponent && m.history.length && !m.result) oppGone = true; // rejoined while the other seat is away
+      st = m; clockAt = Date.now(); color = m.you; render();
+    }
     else if (m.type === 'chatlog') { $('chat-log').textContent = ''; m.log.forEach(addChat); }
     else if (m.type === 'chat') { addChat(m); if (m.from !== mine()) sound('', false, true); }
-    else if (m.type === 'error') { if (!st) { const e = $('lobby-err'); e.textContent = m.message; e.hidden = false; ws.close(); listRooms(); } else setStatus(m.message); }
+    else if (m.type === 'error') {
+      if (rejoin && (m.message === 'no such room' || m.message === 'room is full')) {
+        stopped = true; clearTimeout(retryTimer); sock.onclose = null; sock.close();
+        setStatus(m.message === 'no such room' ? 'Could not rejoin: the room no longer exists. Retrying has stopped.' : 'Could not rejoin: the room is full. Retrying has stopped.');
+        reconnectUI(true);
+      } else if (!st) { const e = $('lobby-err'); e.textContent = m.message; e.hidden = false; sock.onclose = null; sock.close(); listRooms(); if (rejoin) toLobby(); } else setStatus(m.message);
+    }
   };
-  ws.onclose = () => { if (st) setStatus('Disconnected — reload to rejoin.'); };
+  sock.onclose = () => { if (sock !== ws || !target || stopped) return; if (st || rejoin) scheduleRetry(); };
 }
+window.addEventListener('online', retryNow);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) retryNow(); });
 $('vs').onchange = () => { $('play').hidden = !$('vs').value; };
 $('lobby').onsubmit = e => { e.preventDefault(); const c = $('room').value.trim().toUpperCase(); $('lobby-err').hidden = true; if (c) connect(c); };
 
@@ -202,7 +243,7 @@ async function listRooms() {
 }
 listRooms(); setInterval(listRooms, 3000);
 
-const send = o => ws.send(JSON.stringify(o));
+const send = o => ws?.readyState === 1 && ws.send(JSON.stringify(o));
 $('offer').onclick = () => send({ type:'action', action:'offer' });
 $('accept').onclick = () => send({ type:'action', action:'accept' });
 $('decline').onclick = () => send({ type:'action', action:'decline' });
@@ -212,6 +253,7 @@ $('keep').onclick = () => $('resign-dlg').close();
 $('resign-ok').onclick = () => { $('resign-dlg').close(); send({ type:'action', action:'resign' }); };
 $('resign-dlg').onclose = () => $('resign').focus();
 function setStatus(s) { const el = $('status'); if (el.textContent !== s) el.textContent = s; }
+$('to-lobby').onclick = $('leave').onclick = toLobby;
 $('rematch').onclick = () => send({ type:'rematch' });
 $('chat-form').onsubmit = e => { e.preventDefault(); const t = $('chat-text').value.trim(); if (t) send({ type:'chat', text:t }); $('chat-text').value = ''; };
 $('mute').onclick = () => { muted = !muted; try { localStorage.setItem('chess-muted', muted ? '1' : '0'); } catch {} setMute(); };
@@ -274,6 +316,8 @@ function render() {
   const offered = !!st.drawOffer && st.drawOffer !== color && !!color;
   let s;
   if (st.result) s = st.result.winner ? `${names[st.result.winner]} wins by ${st.result.reason}` : `Draw — ${st.result.reason}`;
+  else if (oppGone) s = `Opponent disconnected${st.clock ? ' — the clock is running' : ''}`;
+  else if (Date.now() < backUntil) s = 'Opponent is back';
   else if (!color) s = `Watching room ${room}: ${names[st.turn]} to move${st.check ? ' — check!' : ''}`;
   else if (!st.opponent) s = `You are ${names[color]}. Waiting for opponent to connect — room ${room}`;
   else s = (st.turn === color ? 'Your move' : st.vs ? "Computer's move" : "Opponent's move") + ` (${names[color]})` + (st.check ? ' — check!' : '');
