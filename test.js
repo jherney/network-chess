@@ -70,6 +70,85 @@ for (const level of ['easy', 'medium', 'hard']) {
     ch.move(m);
   }
 }
+// Takebacks by agreement: rules level with the injectable clock
+{
+  const mv = (g, f, t) => assert.equal(g.move(g.chess.turn(), { from: f, to: t }), null, `${f}${t}`);
+  const ask = (g, who, ans = 'tbaccept') => { assert.equal(g.act(who, 'takeback'), null); return g.act(who === 'w' ? 'b' : 'w', ans); };
+  let g = new Game();
+  assert.equal(g.act('w', 'takeback'), 'you have no move to take back');
+  mv(g, 'e2', 'e4');
+  assert.equal(g.act('b', 'takeback'), 'you have no move to take back'); // Black has not moved yet
+  assert.equal(g.act('w', 'tbaccept'), 'no takeback to answer');
+  g.drawOffer = 'b';
+  assert.equal(g.act('w', 'takeback'), null);
+  assert.equal(g.view('b').takeback.pending, 'w'); assert.equal(g.view('w').takeback.can, false);
+  assert.equal(g.act('w', 'takeback'), 'a takeback is already requested');
+  assert.equal(g.act('w', 'tbaccept'), 'no takeback to answer'); // you cannot accept your own request
+  assert.equal(g.act('b', 'tbaccept'), null);
+  assert.equal(g.chess.history().length, 0); assert.equal(g.chess.turn(), 'w');
+  assert.equal(g.drawOffer, null); assert.equal(g.takeback, null);
+  assert.deepEqual(g.trail(), { last: null, captured: { w: [], b: [] } });
+  // two plies: the reply and the requester's move go; captures and last-move highlight revert
+  g = new Game(); mv(g, 'e2', 'e4'); mv(g, 'd7', 'd5'); mv(g, 'e4', 'd5'); mv(g, 'd8', 'd5');
+  assert.equal(ask(g, 'w'), null);
+  assert.deepEqual(g.chess.history(), ['e4', 'd5']); assert.equal(g.chess.turn(), 'w');
+  assert.deepEqual(g.trail(), { last: { from: 'd7', to: 'd5' }, captured: { w: [], b: [] } });
+  // a move by the opponent while a request is pending voids it
+  g = new Game(); mv(g, 'e2', 'e4'); assert.equal(g.act('w', 'takeback'), null); mv(g, 'e7', 'e5');
+  assert.equal(g.takeback, null); assert.equal(g.act('b', 'tbaccept'), 'no takeback to answer');
+  // takeback just after a check
+  g = new Game(); mv(g, 'e2', 'e4'); mv(g, 'f7', 'f6'); mv(g, 'd1', 'h5');
+  assert.equal(g.view('b').check, true);
+  assert.equal(ask(g, 'w'), null);
+  assert.equal(g.chess.inCheck(), false); assert.equal(g.view('w').check, false); assert.deepEqual(g.chess.history(), ['e4', 'f6']);
+  assert.deepEqual(g.view('w').last, { from: 'f7', to: 'f6' });
+  // decline, and at most 3 declined requests
+  g = new Game(); mv(g, 'e2', 'e4');
+  for (let i = 0; i < 3; i++) {
+    assert.equal(g.view('w').takeback.left.w, 3 - i);
+    assert.equal(ask(g, 'w', 'tbdecline'), null); assert.equal(g.takeback, null); assert.equal(g.chess.history().length, 1);
+  }
+  assert.equal(g.act('w', 'takeback'), 'takeback limit reached (3 declined)'); assert.equal(g.view('w').takeback.can, false);
+  assert.equal(g.view('w').takeback.left.w, 0); assert.equal(g.view('b').takeback.left.b, 3);
+  // game over, spectators
+  assert.equal(g.act('w', 'resign'), null); assert.equal(g.act('b', 'takeback'), 'game over');
+  assert.equal(g.act(null, 'takeback'), 'game over');
+  g = new Game(); mv(g, 'e2', 'e4'); assert.equal(g.act(null, 'takeback'), 'spectators cannot play'); assert.equal(g.act(null, 'tbaccept'), 'spectators cannot play');
+  // rematch clears everything
+  g = new Game(); mv(g, 'e2', 'e4'); g.act('w', 'takeback'); g.act('b', 'tbdecline'); g.act('w', 'takeback');
+  g.act('b', 'resign'); g.rematch('w'); assert.equal(g.rematch('b'), true);
+  assert.equal(g.takeback, null); assert.deepEqual(g.tbDeclined, { w: 0, b: 0 }); assert.equal(g.snaps.length, 0);
+  assert.equal(g.view('w').takeback.left.w, 3);
+  // timed with increment: clock values come back exactly, increment included
+  let t = 0; const now = () => t;
+  g = new Game(1, now, 2);
+  t = 3000; mv(g, 'e2', 'e4'); // White's first move: clock starts, no increment
+  assert.equal(g.view('w').clock.running, 'b');
+  t = 5000; mv(g, 'e7', 'e5'); t = 8000; mv(g, 'g1', 'f3'); // White 60000 - 3000 + 2000, Black untouched
+  assert.deepEqual(g.remaining(), { w: 59000, b: 60000 });
+  t = 10000; assert.equal(ask(g, 'w'), null); // one ply: Nf3 goes, White's clock is back to 57000 and runs again
+  assert.deepEqual(g.remaining(), { w: 57000, b: 60000 }); assert.equal(g.view('w').clock.running, 'w');
+  t = 12000; assert.deepEqual(g.remaining(), { w: 55000, b: 60000 }); // keeps ticking for White
+  t = 12000; mv(g, 'g1', 'f3'); assert.deepEqual(g.remaining(), { w: 57000, b: 60000 }); // 55000 + 2000 increment
+  t = 13000; mv(g, 'b8', 'c6'); assert.deepEqual(g.remaining(), { w: 57000, b: 61000 }); // 60000 - 1000 + 2000
+  t = 15000; assert.equal(ask(g, 'w'), null); // two plies: Nc6 and Nf3 go
+  assert.equal(g.chess.history().length, 2); assert.deepEqual(g.remaining(), { w: 55000, b: 60000 }); // the values before the second Nf3
+  t = 16000; assert.deepEqual(g.remaining(), { w: 54000, b: 60000 });
+  // undoing White's very first move stops the clock at full time
+  g = new Game(1, now, 2); t = 3000; mv(g, 'e2', 'e4');
+  assert.equal(ask(g, 'w'), null);
+  assert.equal(g.since, null); assert.equal(g.view('w').clock.running, null); assert.deepEqual(g.remaining(), { w: 60000, b: 60000 });
+  t = 9000; assert.deepEqual(g.remaining(), { w: 60000, b: 60000 }); // still not started
+  mv(g, 'd2', 'd4'); t = 10000; assert.deepEqual(g.remaining(), { w: 60000, b: 59000 }); // clock started again, no increment for the first move
+  // computer seat: instant, no approval, same plies rule
+  g = new Game(); g.addComputer('b', 'easy'); mv(g, 'e2', 'e4');
+  assert.equal(g.act('w', 'takeback'), null); assert.equal(g.chess.history().length, 0); assert.equal(g.takeback, null);
+  mv(g, 'e2', 'e4'); mv(g, 'e7', 'e5'); // computer replied
+  assert.equal(g.act('w', 'takeback'), null); assert.equal(g.chess.history().length, 0);
+  g = new Game(); g.addComputer('w', 'easy'); mv(g, 'e2', 'e4'); mv(g, 'e7', 'e5');
+  assert.equal(g.act('b', 'takeback'), null); assert.deepEqual(g.chess.history(), ['e4']); // White (computer) is to move: one ply
+  assert.equal(g.act('b', 'takeback'), 'you have no move to take back');
+}
 const mate = new Chess('6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1'); // Ra8#
 for (const level of ['medium', 'hard']) assert.equal(chooseMove(mate, level).to, 'a8');
 const free = new Chess('4k3/8/8/3q4/8/8/8/3RK3 w - - 0 1'); // Rxd5 wins the queen
@@ -291,6 +370,33 @@ for (const [name, script, first] of [['RETRY', [null, null, { from: 'e2', to: 'e
   if (first) assert.equal(room().game.chess.history()[0], first);
   assert.ok(await waitFor(() => room().thinking === false, 2000)); assert.equal(room().cpuFails, 0);
   ws.close(); s2.close();
+}
+// Takebacks over the socket: human pair, and a computer search in flight when the takeback lands
+{
+  const x = await client(), y = await client(), z = await client();
+  x.send(JSON.stringify({ type: 'join', room: 'tbws' })); await until(x, m => m.type === 'state');
+  y.send(JSON.stringify({ type: 'join', room: 'tbws' })); await until(y, m => m.type === 'state');
+  z.send(JSON.stringify({ type: 'join', room: 'tbws', spectate: true })); await until(z, m => m.type === 'state');
+  x.send(JSON.stringify({ type: 'move', from: 'e2', to: 'e4' })); await until(y, m => m.history.length === 1);
+  z.send(JSON.stringify({ type: 'action', action: 'takeback' })); assert.equal((await until(z, m => m.type === 'error')).message, 'spectators cannot play');
+  x.send(JSON.stringify({ type: 'action', action: 'takeback' }));
+  assert.equal((await until(y, m => m.type === 'state' && m.takeback.pending)).takeback.pending, 'w');
+  y.send(JSON.stringify({ type: 'action', action: 'tbaccept' }));
+  const back = await until(x, m => m.type === 'state' && m.history.length === 0); assert.equal(back.takeback.pending, null); assert.equal(back.turn, 'w');
+  for (const w of [x, y, z]) w.close();
+  const slow = { choose: () => new Promise(r => setTimeout(() => r({ from: 'e7', to: 'e5' }), 500)), close() {} };
+  const s3 = createServer({ engine: slow }); await new Promise(r => s3.listen(0, r));
+  const h = new WebSocket(`ws://localhost:${s3.address().port}`); await new Promise(r => h.on('open', r));
+  h.send(JSON.stringify({ type: 'join', room: 'tbcpu', vs: 'hard', play: 'w' }));
+  h.send(JSON.stringify({ type: 'move', from: 'e2', to: 'e4' }));
+  const cr = () => s3.rooms.get('TBCPU');
+  for (const end = Date.now() + 3000; Date.now() < end && !cr()?.thinking;) await new Promise(r => setTimeout(r, 10));
+  assert.ok(cr().thinking, 'search in flight');
+  h.send(JSON.stringify({ type: 'action', action: 'takeback' }));
+  for (const end = Date.now() + 3000; Date.now() < end && cr().thinking;) await new Promise(r => setTimeout(r, 10));
+  assert.equal(cr().thinking, false); assert.equal(cr().game.chess.history().length, 0, 'the stale reply was not applied');
+  await new Promise(r => setTimeout(r, 700)); assert.equal(cr().game.chess.history().length, 0);
+  h.close(); s3.close();
 }
 console.log('all tests passed');
 for (const w of [c]) w.close(); server.close(); process.exit(0);

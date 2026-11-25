@@ -103,6 +103,9 @@
       <button id="offer">Offer draw</button>
       <button id="accept" hidden>Accept draw</button>
       <button id="decline" hidden>Decline</button>
+      <button id="takeback">Ask takeback</button>
+      <button id="tbaccept" hidden>Accept takeback</button>
+      <button id="tbdecline" hidden>Decline takeback</button>
       <button id="claim" hidden>Claim draw</button>
       <button id="resign">Resign</button>
       <button id="rematch" hidden>Rematch</button>
@@ -122,7 +125,7 @@ const PIECE = { k:'king', q:'queen', r:'rook', b:'bishop', n:'knight', p:'pawn' 
 const ORDER = ['q','r','b','n','p'];
 const GLYPH = { k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟' };
 const $ = id => document.getElementById(id);
-let ws, st = null, color = null, sel = null, room = '', focusSq = null, wasOffered = false;
+let ws, st = null, color = null, sel = null, room = '', focusSq = null, wasOffered = false, wasTb = false, prevTb = null, prevHist = 0, prevOver = false, tbNote = null;
 
 // Move sounds: tiny synthesized tones, no audio files. The kind comes from the newest move's SAN.
 let audio = null, muted = false;
@@ -247,6 +250,9 @@ const send = o => ws?.readyState === 1 && ws.send(JSON.stringify(o));
 $('offer').onclick = () => send({ type:'action', action:'offer' });
 $('accept').onclick = () => send({ type:'action', action:'accept' });
 $('decline').onclick = () => send({ type:'action', action:'decline' });
+$('takeback').onclick = () => send({ type:'action', action:'takeback' });
+$('tbaccept').onclick = () => send({ type:'action', action:'tbaccept' });
+$('tbdecline').onclick = () => send({ type:'action', action:'tbdecline' });
 $('claim').onclick = () => send({ type:'action', action:'claim' });
 $('resign').onclick = () => $('resign-dlg').showModal();
 $('keep').onclick = () => $('resign-dlg').close();
@@ -321,7 +327,17 @@ function render() {
   else if (!color) s = `Watching room ${room}: ${names[st.turn]} to move${st.check ? ' — check!' : ''}`;
   else if (!st.opponent) s = `You are ${names[color]}. Waiting for opponent to connect — room ${room}`;
   else s = (st.turn === color ? 'Your move' : st.vs ? "Computer's move" : "Opponent's move") + ` (${names[color]})` + (st.check ? ' — check!' : '');
+  const tb = st.takeback, tbAsked = !!tb.pending && !!color && !st.result, tbIn = tbAsked && tb.pending !== color, tbOut = tbAsked && tb.pending === color;
+  if (st.history.length > prevHist) tbNote = null;
+  if (prevTb && color && !prevOver) {
+    if (prevTb.pending && !tb.pending && st.history.length < prevHist) tbNote = { text: 'Move taken back', at: Date.now() };
+    else if (prevTb.pending && !tb.pending && tb.left[prevTb.pending] < prevTb.left[prevTb.pending]) tbNote = { text: 'Takeback declined', at: Date.now() };
+    else if (st.vs && st.history.length < prevHist) tbNote = { text: 'Move taken back', at: Date.now() };
+  }
   if (offered && !st.result) s = 'Opponent offers a draw — accept or decline';
+  if (tbIn) s = 'Opponent asks to take back a move — accept or decline';
+  else if (tbOut) s = 'Takeback requested — waiting for opponent';
+  else if (tbNote && !st.result && Date.now() - tbNote.at < 6000) s = tbNote.text + ' — ' + s;
   setStatus(s);
   drawClocks();
   const mine = color || 'w'; // spectators see White at the bottom
@@ -339,6 +355,11 @@ function render() {
   $('accept').hidden = $('decline').hidden = !offered || over;
   if (offered && !over && !wasOffered) $('accept').focus();
   wasOffered = offered && !over;
+  $('takeback').disabled = !tb.can;
+  $('tbaccept').hidden = $('tbdecline').hidden = !tbIn;
+  if (tbIn && !wasTb) $('tbaccept').focus();
+  wasTb = tbIn;
+  prevTb = tb; prevHist = st.history.length; prevOver = !!st.result;
   $('claim').hidden = !st.claimable;
   $('resign').disabled = over;
   $('rematch').hidden = !over;
