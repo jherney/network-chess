@@ -197,7 +197,6 @@ function drawClocks() {
   for (const [id, c] of [['ck-top', me === 'w' ? 'b' : 'w'], ['ck-bot', me]]) {
     const ms = ck[c] - (ck.running === c ? spent : 0), el = $(id);
     el.textContent = `${c === 'w' ? 'White' : 'Black'} ${fmt(ms)}`;
-    el.setAttribute('aria-label', `${c === 'w' ? 'White' : 'Black'} clock`);
     el.classList.toggle('run', ck.running === c); el.classList.toggle('low', ms < 10_000);
   }
 }
