@@ -30,6 +30,21 @@ play(g, [['g1','f3'],['g8','f6'],['f3','g1'],['f6','g8'],['g1','f3'],['g8','f6']
 assert.equal(g.result, null); assert.ok(g.claimable());
 assert.equal(g.act('w', 'claim'), null); assert.equal(g.result.winner, null);
 
+// Clock: starts after White's first move, flag fall loses, bare-king winner draws, rematch resets it
+let t = 0; const now = () => t;
+g = new Game(1, now);
+assert.deepEqual(g.view('w').clock, { w: 60000, b: 60000, running: null });
+t = 5000; play(g, [['e2','e4']]); // White's clock never ran
+t = 8000; assert.deepEqual(g.view('b').clock, { w: 60000, b: 57000, running: 'b' });
+play(g, [['e7','e5']]); t = 10000;
+assert.deepEqual(g.remaining(), { w: 58000, b: 57000 });
+t = 70000; assert.equal(g.move('w', { from: 'g1', to: 'f3' }), 'not your turn'); // flagged mid-move
+assert.deepEqual(g.result, { winner: 'b', reason: 'timeout' });
+assert.equal(g.view('w').clock.running, null);
+g = new Game(1, now); t = 0; play(g, [['e2','e4']]); g.chess.load('k7/8/8/8/8/8/8/K7 b - - 0 1'); t = 61000; // black flags, White has bare king
+assert.ok(g.expire()); assert.equal(g.result.winner, null);
+assert.equal(new Game(0).view('w').clock, null);
+
 // End-to-end over websockets
 const server = createServer({ roomIdleMs: 50, heartbeatMs: 100 });
 await new Promise(r => server.listen(0, r));
@@ -68,6 +83,16 @@ g.act('w', 'resign');
 assert.equal(g.rematch('w'), false); assert.deepEqual(g.view('b').rematch, ['w']);
 assert.equal(g.rematch('b'), true);
 assert.deepEqual(g.players, { w: 'B', b: 'A' }); assert.equal(g.result, null);
+
+// a timed room flags by itself on the server
+const ta = await client(), tb = await client();
+ta.send(JSON.stringify({ type: 'join', room: 'clk', minutes: 1 })); await until(ta, m => m.type === 'state');
+tb.send(JSON.stringify({ type: 'join', room: 'clk' })); await until(tb, m => m.type === 'state');
+const room = server.rooms.get('CLK'); assert.equal(room.game.minutes, 1);
+ta.send(JSON.stringify({ type: 'move', from: 'e2', to: 'e4' })); await until(tb, m => m.type === 'state' && m.clock.running === 'b');
+room.game.time.b = 50; room.game.since = Date.now(); // 50 ms left for Black
+const flagged = await until(tb, m => m.type === 'state' && m.result); assert.equal(flagged.result.reason, 'timeout');
+ta.close(); tb.close();
 
 // disconnect is reported to the opponent, and an idle room is deleted
 const b2 = await client();

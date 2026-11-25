@@ -11,6 +11,9 @@
   main { width:100%; max-width:560px; }
   h1 { font-size:1.2rem; margin:0 0 12px; }
   #lobby { display:flex; gap:8px; }
+  select { font:inherit; padding:8px; border-radius:6px; border:1px solid #555; background:#3a3733; color:var(--fg); }
+  .clock { font:600 1.1rem monospace; padding:4px 8px; border-radius:4px; background:#3a3733; } .clock.run { background:#5a7d2a; } .clock.low { color:#f66; }
+  #clocks { display:flex; justify-content:space-between; margin:8px 0; }
   input, button { font:inherit; padding:8px 12px; border-radius:6px; border:1px solid #555; background:#3a3733; color:var(--fg); }
   button { cursor:pointer; } button:disabled { opacity:.4; cursor:default; }
   input { flex:1; text-transform:uppercase; }
@@ -34,9 +37,10 @@
 <body>
 <main>
   <h1>LAN Chess</h1>
-  <form id="lobby"><input id="room" placeholder="Room code (same for both players)" maxlength="12" autofocus><button>Join</button></form>
+  <form id="lobby"><input id="room" placeholder="Room code (same for both players)" maxlength="12" autofocus><select id="minutes" aria-label="Time per side (used when creating a room)"><option value="0">Untimed</option><option value="1">1 min</option><option value="3">3 min</option><option value="5">5 min</option><option value="10" selected>10 min</option><option value="15">15 min</option></select><button>Join</button></form>
   <div id="game" hidden>
     <div id="status" role="status" aria-live="polite"></div>
+    <div id="clocks" hidden><span class="clock" id="ck-top"></span><span class="clock" id="ck-bot"></span></div>
     <div id="board" aria-label="Chess board"></div>
     <div id="controls">
       <button id="offer">Offer draw</button>
@@ -58,11 +62,11 @@ let ws, st = null, color = null, sel = null, room = '';
 
 function connect(code) {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
-  ws.onopen = () => ws.send(JSON.stringify({ type:'join', room:code, token: localStorage.getItem('chess-token-' + code) || undefined }));
+  ws.onopen = () => ws.send(JSON.stringify({ type:'join', room:code, minutes:+$('minutes').value, token: localStorage.getItem('chess-token-' + code) || undefined }));
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
     if (m.type === 'joined') { color = m.color; room = m.room; localStorage.setItem('chess-token-' + m.room, m.token); $('lobby').hidden = true; $('game').hidden = false; }
-    else if (m.type === 'state') { if (!st || st.fen !== m.fen) sel = null; st = m; color = m.you; render(); }
+    else if (m.type === 'state') { if (!st || st.fen !== m.fen) sel = null; st = m; clockAt = Date.now(); color = m.you; render(); }
     else if (m.type === 'error') { if (!st) alert(m.message); else $('status').textContent = m.message; }
   };
   ws.onclose = () => { if (st) $('status').textContent = 'Disconnected — reload to rejoin.'; };
@@ -76,6 +80,21 @@ $('decline').onclick = () => send({ type:'action', action:'decline' });
 $('claim').onclick = () => send({ type:'action', action:'claim' });
 $('resign').onclick = () => { if (confirm('Resign?')) send({ type:'action', action:'resign' }); };
 $('rematch').onclick = () => send({ type:'rematch' });
+
+const fmt = ms => { const t = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+let clockAt = 0;
+function drawClocks() {
+  const ck = st?.clock;
+  $('clocks').hidden = !ck;
+  if (!ck) return;
+  const spent = ck.running ? Date.now() - clockAt : 0;
+  for (const [id, c] of [['ck-top', color === 'w' ? 'b' : 'w'], ['ck-bot', color]]) {
+    const ms = ck[c] - (ck.running === c ? spent : 0), el = $(id);
+    el.textContent = `${c === 'w' ? 'White' : 'Black'} ${fmt(ms)}`;
+    el.classList.toggle('run', ck.running === c); el.classList.toggle('low', ms < 10_000);
+  }
+}
+setInterval(drawClocks, 250);
 
 function squareName(r, f) { return 'abcdefgh'[f] + (8 - r); }
 
@@ -113,6 +132,7 @@ function render() {
   else if (!st.opponent) s = `You are ${names[color]}. Waiting for opponent to connect — room ${room}`;
   else s = (st.turn === color ? 'Your move' : "Opponent's move") + ` (${names[color]})` + (st.check ? ' — check!' : '');
   $('status').textContent = s;
+  drawClocks();
   const over = !!st.result, offered = st.drawOffer && st.drawOffer !== color;
   $('offer').disabled = over || !st.opponent || !!st.drawOffer;
   $('accept').hidden = $('decline').hidden = !offered || over;
