@@ -1,0 +1,40 @@
+time	2026-11-25 13:24:23
+keep	lines	0	pinned	0
+briefword	survivors	unlisted
+checklist	L1	unlisted	-	Look: moonlit gothic vector at night: deep indigo field, a warm amber lantern glow as the only warm light, enemies drawn as sharp pale-violet silhouettes (moths: wide flutter wings; wisps: teardrop with trailing tail; wraiths: tall hooded cloak with a bright eye). Shadows cooler, lights warmer. Player is the brightest figure. Every figure drawn in code, no emoji, no plain circles. *(guessed)*	
+checklist	L2	unlisted	-	References: Vampire Survivors (the auto-attack loop), Brotato (high legibility). Neither copied.	
+checklist	L3	unlisted	-	View: 2D · Camera: top-down, following the player on a scrolling field.	
+checklist	F1	unlisted	-	Steering, scrolling field, HP, and an auto-firing spark lantern	
+checklist	F2	unlisted	-	Gem drops with magnet pull, XP bar and level-up pick of 3 upgrades	
+checklist	F3	unlisted	-	3 weapons (sparks, orbiting flames, pulse ring) with levels, plus 2 passives (pull range, speed)	
+checklist	F4	unlisted	-	4 enemy kinds: moth (fast, weak), wisp (shoots), wraith (tough), brute (slow, huge) *(guessed)*	
+checklist	F5	unlisted	-	Horde ramps by the minute, Night Warden boss at 6:00	
+checklist	F6	unlisted	-	One evolution: sparks at top level + a passive becomes a stronger weapon, recipe shown	
+checklist	F7	unlisted	-	Start, pause, game over, results and mute screens	
+checklist	M1	unlisted	-	You start in a dark field with one lantern that throws sparks at the nearest moth.	
+checklist	M2	unlisted	-	A few moths drift in; you steer away and sparks kill them.	
+checklist	M3	unlisted	-	Gems fall and fly to you; the first level-up arrives around 20 seconds and offers three upgrades, so you pick your first piece of build.	
+checklist	M4	unlisted	-	By 60 seconds wisps arrive and the lantern's first upgrade visibly changes the screen.	
+checklist	C1	unlisted	-	First real trouble at about 1:00 to 1:30, when a ring of wisps closes in; the crowd thickens each minute and a new kind arrives every ~90 seconds.	
+checklist	C2	unlisted	-	A loss (HP to zero) ends the run and restarts it.	
+checklist	C3	unlisted	-	Survive 6 minutes to face the Night Warden boss; beating it wins.	
+browser	HeadlessChrome/157.0.0.0
+scene	play	0	title
+scene	play	1	play
+digits	log	22px Georgia, "Times New Roman", serif	tabular	0
+digits	log	20px Georgia, "Times New Roman", serif	tabular	0
+digits	log	16px Georgia, "Times New Roman", serif	tabular	0
+digits	log	30px Georgia, "Times New Roman", serif	tabular	0
+digits	log	18px Georgia, "Times New Roman", serif	tabular	0
+measure	step-time	play	0.051	3.300	368
+lane	play	stop	6.1	515
+uncaught	play	0
+text	play	canvas	24,25,60,39	28.5	16.34	inside	Lv 1
+text	play	canvas	253,53,312,64	22.5	15.94	inside	100 / 100
+text	play	canvas	614,25,666,44	37.5	15.63	inside	5:53
+text	play	canvas	567,54,713,70	22.5	8.79	inside	until the Night Warden
+text	play	canvas	1192,26,1256,43	25.5	9.25	inside	4 put out
+text	play	canvas	55,691,62,702	22.5	15.85	inside	1
+screen	play	drawn
+shot	play	prototypes/lantern-drift/evidence/play.png
+responds	changed	4
