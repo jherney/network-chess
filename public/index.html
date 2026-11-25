@@ -17,6 +17,10 @@
   input, button { font:inherit; padding:8px 12px; border-radius:6px; border:1px solid #555; background:#3a3733; color:var(--fg); }
   button { cursor:pointer; } button:disabled { opacity:.4; cursor:default; }
   input { flex:1; min-width:10rem; text-transform:uppercase; }
+  h2 { font-size:1rem; margin:16px 0 6px; }
+  #room-list { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
+  #room-list li { display:flex; align-items:center; gap:8px; padding:6px 10px; background:#33302c; border-radius:6px; }
+  #room-list span { flex:1; } #room-list small { color:#aaa; }
   #status { margin:12px 0; min-height:1.5em; font-weight:600; }
   #board { display:grid; grid-template-columns:repeat(8,1fr); aspect-ratio:1; width:100%; border:2px solid #111; user-select:none; }
   .sq { border:0; padding:0; font-family:inherit; display:flex; align-items:center; justify-content:center; font-size:min(8vw,46px); line-height:1; position:relative; cursor:pointer; }
@@ -38,6 +42,7 @@
 <main>
   <h1>LAN Chess</h1>
   <form id="lobby"><input id="room" placeholder="Room code" title="Both players enter the same code" maxlength="12" autofocus><select id="minutes" aria-label="Time per side (used when creating a room)"><option value="0">Untimed</option><option value="1">1 min</option><option value="3">3 min</option><option value="5">5 min</option><option value="10" selected>10 min</option><option value="15">15 min</option></select><select id="increment" aria-label="Increment per move (used when creating a room)"><option value="0" selected>+0 s</option><option value="2">+2 s</option><option value="3">+3 s</option><option value="5">+5 s</option><option value="10">+10 s</option></select><select id="vs" aria-label="Opponent (used when creating a room)"><option value="">vs a person</option><option value="easy">vs computer: easy</option><option value="medium">vs computer: medium</option><option value="hard">vs computer: hard</option></select><select id="play" aria-label="Your colour against the computer" hidden><option value="r">Random colour</option><option value="w">Play White</option><option value="b">Play Black</option></select><button>Join</button></form>
+  <section id="rooms" aria-label="Open rooms" hidden><h2>Open rooms</h2><ul id="room-list"></ul></section>
   <div id="game" hidden>
     <div id="status" role="status" aria-live="polite"></div>
     <div id="clocks" hidden><span class="clock" id="ck-top"></span><span class="clock" id="ck-bot"></span></div>
@@ -60,19 +65,45 @@ const GLYPH = { k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟' };
 const $ = id => document.getElementById(id);
 let ws, st = null, color = null, sel = null, room = '';
 
-function connect(code) {
+function connect(code, spectate) {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
-  ws.onopen = () => ws.send(JSON.stringify({ type:'join', room:code, minutes:+$('minutes').value, increment:+$('increment').value, vs:$('vs').value || undefined, play:$('play').value, token: localStorage.getItem('chess-token-' + code) || undefined }));
+  ws.onopen = () => ws.send(JSON.stringify({ type:'join', room:code, spectate, minutes:+$('minutes').value, increment:+$('increment').value, vs:$('vs').value || undefined, play:$('play').value, token: localStorage.getItem('chess-token-' + code) || undefined }));
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
-    if (m.type === 'joined') { color = m.color; room = m.room; localStorage.setItem('chess-token-' + m.room, m.token); $('lobby').hidden = true; $('game').hidden = false; }
+    if (m.type === 'joined') { color = m.color; room = m.room; localStorage.setItem('chess-token-' + m.room, m.token); $('lobby').hidden = $('rooms').hidden = true; $('game').hidden = false; }
     else if (m.type === 'state') { if (!st || st.fen !== m.fen) sel = null; st = m; clockAt = Date.now(); color = m.you; render(); }
-    else if (m.type === 'error') { if (!st) alert(m.message); else $('status').textContent = m.message; }
+    else if (m.type === 'error') { if (!st) { alert(m.message); ws.close(); listRooms(); } else $('status').textContent = m.message; }
   };
   ws.onclose = () => { if (st) $('status').textContent = 'Disconnected — reload to rejoin.'; };
 }
 $('vs').onchange = () => { $('play').hidden = !$('vs').value; };
 $('lobby').onsubmit = e => { e.preventDefault(); const c = $('room').value.trim().toUpperCase(); if (c) connect(c); };
+
+// The lobby's open-rooms list: join a room with a free seat, or watch any room.
+const clockText = r => r.minutes ? `${r.minutes} min${r.increment ? ` +${r.increment} s` : ''}` : 'untimed';
+async function listRooms() {
+  if ($('lobby').hidden) return;
+  try {
+    const rooms = await (await fetch('/rooms')).json();
+    $('rooms').hidden = !rooms.length;
+    $('room-list').replaceChildren(...rooms.map(r => {
+      const li = document.createElement('li'), label = document.createElement('span');
+      const state = r.over ? 'finished' : r.seats < 2 ? 'waiting for an opponent' : `${r.moves} moves`;
+      label.textContent = `${r.room} `;
+      const note = document.createElement('small');
+      note.textContent = `${r.vs ? 'vs computer: ' + r.vs : 'two players'} · ${clockText(r)} · ${state}${r.spectators ? ` · ${r.spectators} watching` : ''}`;
+      label.append(note); li.append(label);
+      for (const [text, spectate] of r.seats < 2 ? [['Join', false], ['Watch', true]] : [['Watch', true]]) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = text;
+        b.onclick = () => connect(r.room, spectate);
+        li.append(b);
+      }
+      return li;
+    }));
+  } catch { /* server unreachable: keep the last list */ }
+}
+listRooms(); setInterval(listRooms, 3000);
 
 const send = o => ws.send(JSON.stringify(o));
 $('offer').onclick = () => send({ type:'action', action:'offer' });
@@ -89,7 +120,8 @@ function drawClocks() {
   $('clocks').hidden = !ck;
   if (!ck) return;
   const spent = ck.running ? Date.now() - clockAt : 0;
-  for (const [id, c] of [['ck-top', color === 'w' ? 'b' : 'w'], ['ck-bot', color]]) {
+  const me = color || 'w'; // spectators see White at the bottom
+  for (const [id, c] of [['ck-top', me === 'w' ? 'b' : 'w'], ['ck-bot', me]]) {
     const ms = ck[c] - (ck.running === c ? spent : 0), el = $(id);
     el.textContent = `${c === 'w' ? 'White' : 'Black'} ${fmt(ms)}`;
     el.classList.toggle('run', ck.running === c); el.classList.toggle('low', ms < 10_000);
@@ -104,7 +136,7 @@ function render() {
   const focused = board.contains(document.activeElement) ? document.activeElement.dataset.sq : null;
   board.replaceChildren();
   const rows = st.fen.split(' ')[0].split('/').map(row => [...row].flatMap(ch => /\d/.test(ch) ? Array(+ch).fill(null) : [ch]));
-  const flip = color === 'b';
+  const flip = color === 'b'; // spectators see White at the bottom
   const targets = sel ? st.legal.filter(m => m.from === sel).map(m => m.to) : [];
   for (let i = 0; i < 64; i++) {
     const r = flip ? 7 - (i >> 3) : i >> 3, f = flip ? 7 - (i & 7) : i & 7;
@@ -130,10 +162,12 @@ function render() {
   const names = { w:'White', b:'Black' };
   let s;
   if (st.result) s = st.result.winner ? `${names[st.result.winner]} wins by ${st.result.reason}` : `Draw — ${st.result.reason}`;
+  else if (!color) s = `Watching room ${room}: ${names[st.turn]} to move${st.check ? ' — check!' : ''}`;
   else if (!st.opponent) s = `You are ${names[color]}. Waiting for opponent to connect — room ${room}`;
   else s = (st.turn === color ? 'Your move' : st.vs ? "Computer's move" : "Opponent's move") + ` (${names[color]})` + (st.check ? ' — check!' : '');
   $('status').textContent = s;
   drawClocks();
+  $('controls').hidden = !color; // spectators only watch
   const over = !!st.result, offered = st.drawOffer && st.drawOffer !== color;
   $('offer').hidden = !!st.vs; // the computer never accepts a draw
   $('offer').disabled = over || !st.opponent || !!st.drawOffer;
@@ -147,7 +181,7 @@ function render() {
 }
 
 function click(name) {
-  if (!st || st.result) return;
+  if (!st || st.result || !color) return;
   const fromHere = st.legal.filter(m => m.from === name);
   if (fromHere.length) { sel = sel === name ? null : name; return render(); }
   const moves = sel ? st.legal.filter(m => m.from === sel && m.to === name) : [];

@@ -45,6 +45,7 @@ The challenge is the other person, or the computer at the strength you pick. The
 - [x] Server-authoritative chess clock with 0/1/3/5/10/15 minutes and a 0/2/3/5/10 second increment
 - [x] Keyboard and screen-reader friendly board
 - [x] Computer opponent: "Play the computer" in the lobby; you choose your colour and one of three strengths (easy, medium, hard); it uses the same board, draws, resign and clock *(guessed)*
+- [x] Spectators and an open-rooms list: the lobby lists every room (settings, state, who is watching) with Join for a free seat and Watch for any room; spectators see the same live board and clocks, read-only, up to 20 a room *(guessed)*
 
 ## Your systems
 -
@@ -58,7 +59,6 @@ The challenge is the other person, or the computer at the strength you pick. The
 ## Out of scope
 - Accounts, ratings, matchmaking or play over the internet: it is for a trusted local network
 - Hints and move analysis
-- Spectators and an open-rooms list: later
 - Saved or replayable games, PGN export
 - Persistence: games live in server memory and end when the server restarts
 - Pieces drawn as art: Unicode glyphs only
@@ -66,7 +66,8 @@ The challenge is the other person, or the computer at the strength you pick. The
 ## Build order
 1. Done: rules, rooms and reconnect over websockets, draw handling, resign and rematch, the clock with increment.
 2. Done: computer opponent, a small engine written here and played as a server-side seat, so it shares the move, clock, draw and reconnect flow; three strengths.
-3. Later, if wanted: spectators and an open-rooms list; move highlights, captured pieces and sound.
+3. Done: spectators and an open-rooms list.
+4. Later, if wanted: move highlights, captured pieces and sound.
 
 ---
 **Kill condition:** none: the game is built and working; further work is optional.
