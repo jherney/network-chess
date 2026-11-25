@@ -13,7 +13,8 @@
   #lobby { display:flex; flex-wrap:wrap; gap:8px; }
   select { font:inherit; padding:8px; border-radius:6px; border:1px solid #555; background:#3a3733; color:var(--fg); }
   .clock { font:600 1.1rem monospace; padding:4px 8px; border-radius:4px; background:#3a3733; } .clock.run { background:#5a7d2a; } .clock.low { color:#f66; }
-  #clocks { display:flex; justify-content:space-between; margin:8px 0; }
+  .bar { display:flex; align-items:center; justify-content:space-between; min-height:2.2rem; margin:6px 0; gap:8px; }
+  .cap { font-size:1.5rem; letter-spacing:-.15em; }
   input, button { font:inherit; padding:8px 12px; border-radius:6px; border:1px solid #555; background:#3a3733; color:var(--fg); }
   button { cursor:pointer; } button:disabled { opacity:.4; cursor:default; }
   input { flex:1; min-width:10rem; text-transform:uppercase; }
@@ -26,6 +27,7 @@
   .sq { border:0; padding:0; font-family:inherit; display:flex; align-items:center; justify-content:center; font-size:min(8vw,46px); line-height:1; position:relative; cursor:pointer; }
   .sq:focus-visible { outline:3px solid #36f; outline-offset:-3px; z-index:1; }
   .sq.l { background:var(--light); } .sq.d { background:var(--dark); }
+  .sq.l.last { background:#cdd26a; } .sq.d.last { background:#aaa23a; }
   .sq.sel { background:var(--sel); }
   .sq.chk { background:#e55; }
   .sq.tgt::before { content:""; width:28%; height:28%; border-radius:50%; background:rgba(0,0,0,.28); position:absolute; }
@@ -45,8 +47,9 @@
   <section id="rooms" aria-label="Open rooms" hidden><h2>Open rooms</h2><ul id="room-list"></ul></section>
   <div id="game" hidden>
     <div id="status" role="status" aria-live="polite"></div>
-    <div id="clocks" hidden><span class="clock" id="ck-top"></span><span class="clock" id="ck-bot"></span></div>
+    <div class="bar"><span class="cap" id="cap-top"></span><span class="clock" id="ck-top"></span></div>
     <div id="board" aria-label="Chess board"></div>
+    <div class="bar"><span class="cap" id="cap-bot"></span><span class="clock" id="ck-bot"></span></div>
     <div id="controls">
       <button id="offer">Offer draw</button>
       <button id="accept" hidden>Accept draw</button>
@@ -61,6 +64,7 @@
 </main>
 <script>
 const PIECE = { k:'king', q:'queen', r:'rook', b:'bishop', n:'knight', p:'pawn' };
+const ORDER = ['q','r','b','n','p'];
 const GLYPH = { k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟' };
 const $ = id => document.getElementById(id);
 let ws, st = null, color = null, sel = null, room = '';
@@ -117,7 +121,7 @@ const fmt = ms => { const t = Math.max(0, Math.ceil(ms / 1000)); return `${Math.
 let clockAt = 0;
 function drawClocks() {
   const ck = st?.clock;
-  $('clocks').hidden = !ck;
+  $('ck-top').hidden = $('ck-bot').hidden = !ck;
   if (!ck) return;
   const spent = ck.running ? Date.now() - clockAt : 0;
   const me = color || 'w'; // spectators see White at the bottom
@@ -144,6 +148,7 @@ function render() {
     const d = document.createElement('button');
     d.type = 'button'; d.dataset.sq = name;
     d.className = 'sq ' + ((r + f) % 2 ? 'd' : 'l');
+    if (st.last && (name === st.last.from || name === st.last.to)) d.classList.add('last');
     if (name === sel) d.classList.add('sel');
     if (targets.includes(name)) d.classList.add('tgt');
     if (p) {
@@ -167,6 +172,13 @@ function render() {
   else s = (st.turn === color ? 'Your move' : st.vs ? "Computer's move" : "Opponent's move") + ` (${names[color]})` + (st.check ? ' — check!' : '');
   $('status').textContent = s;
   drawClocks();
+  const mine = color || 'w'; // spectators see White at the bottom
+  for (const [id, c] of [['cap-top', mine === 'w' ? 'b' : 'w'], ['cap-bot', mine]]) {
+    const types = [...st.captured[c]].sort((x, y) => ORDER.indexOf(x) - ORDER.indexOf(y)); // the pieces c has taken, most valuable first
+    const el = $(id);
+    el.replaceChildren(...types.map(t => { const s = document.createElement('span'); s.className = c === 'w' ? 'b' : 'w'; s.textContent = GLYPH[t] + '\uFE0E'; return s; }));
+    el.setAttribute('aria-label', types.length ? `${names[c]} has captured: ${types.map(t => PIECE[t]).join(', ')}` : '');
+  }
   $('controls').hidden = !color; // spectators only watch
   const over = !!st.result, offered = st.drawOffer && st.drawOffer !== color;
   $('offer').hidden = !!st.vs; // the computer never accepts a draw

@@ -10,6 +10,15 @@ assert.equal(g.move('w', { from: 'e2', to: 'e5' }), 'illegal move');
 play(g, [['f2','f3'],['e7','e5'],['g2','g4'],['d8','h4']]);
 assert.deepEqual(g.result, { winner: 'b', reason: 'checkmate' }); // fool's mate
 
+// Last move and captures are reported in the view, including an en passant capture
+g = new Game();
+assert.deepEqual(g.view('w').last, null); assert.deepEqual(g.view('w').captured, { w: [], b: [] });
+play(g, [['e2','e4'],['d7','d5'],['e4','d5'],['d8','d5']]);
+assert.deepEqual(g.view('b').last, { from: 'd8', to: 'd5' });
+assert.deepEqual(g.view(null).captured, { w: ['p'], b: ['p'] });
+g = new Game(); play(g, [['e2','e4'],['a7','a6'],['e4','e5'],['d7','d5'],['e5','d6']]); // en passant takes a pawn
+assert.deepEqual(g.view('w').captured, { w: ['p'], b: [] });
+
 g = new Game(); // castling both sides + en passant
 play(g, [['e2','e4'],['a7','a6'],['e4','e5'],['d7','d5'],['e5','d6']]); // en passant
 assert.equal(g.chess.get('d5'), undefined);
