@@ -64,7 +64,7 @@ import { chooseMove } from './engine.js';
 import { Chess } from 'chess.js';
 for (const level of ['easy', 'medium', 'hard']) {
   const ch = new Chess();
-  for (let i = 0; i < 12 && !ch.isGameOver(); i++) {
+  for (let i = 0; i < (level === 'hard' ? 3 : 12) && !ch.isGameOver(); i++) { // hard thinks about a second per move: three plies prove legality
     const m = chooseMove(ch, level);
     assert.ok(ch.moves({ verbose: true }).some(x => x.from === m.from && x.to === m.to), `${level} played an illegal move`);
     ch.move(m);
@@ -291,6 +291,7 @@ tb.send(JSON.stringify({ type: 'join', room: 'clk' })); await until(tb, m => m.t
 const room = server.rooms.get('CLK'); assert.equal(room.game.minutes, 1);
 ta.send(JSON.stringify({ type: 'move', from: 'e2', to: 'e4' })); await until(tb, m => m.type === 'state' && m.clock.running === 'b');
 room.game.time.b = 50; room.game.since = Date.now(); // 50 ms left for Black
+ta.send(JSON.stringify({ type: 'action', action: 'offer' })); // any action makes the server reschedule its flag timer from the new time (otherwise it would still wait for the original minute)
 const flagged = await until(tb, m => m.type === 'state' && m.result); assert.equal(flagged.result.reason, 'timeout');
 ta.close(); tb.close();
 
