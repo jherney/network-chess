@@ -2,6 +2,7 @@
 // It only ever returns a move chess.js lists as legal. Strength is the search depth; the deepest level
 // also has a time budget (it deepens one ply at a time and keeps the last depth it finished), because it
 // runs inside the server process and must not hold it up for long.
+import { Worker } from 'node:worker_threads';
 import { Chess } from 'chess.js';
 
 export const LEVELS = { easy: 1, medium: 2, hard: 3 };
@@ -42,8 +43,8 @@ function ordered(chess) {
 function search(chess, depth, alpha, beta, ply, deadline) {
   if (chess.isCheckmate()) return -MATE + ply;
   if (chess.isDraw()) return 0;
+  if (Date.now() > deadline) throw TIMEOUT; // checked at leaves too, so the budget is hard
   if (depth === 0) return (chess.turn() === 'w' ? 1 : -1) * evaluate(chess);
-  if (Date.now() > deadline) throw TIMEOUT;
   let best = -Infinity;
   for (const m of ordered(chess)) {
     chess.move(m.san);
@@ -88,4 +89,33 @@ export function chooseMove(game, level = 'medium', random = Math.random) {
 function pick(list, random) {
   const m = list[Math.floor(random() * list.length)];
   return { from: m.from, to: m.to, promotion: m.promotion };
+}
+
+// Async variant for the server: one reusable worker thread. Returns { choose, close }.
+// choose() resolves to null when the worker fails or a search overruns REQUEST_TIMEOUT_MS; the caller retries.
+const REQUEST_TIMEOUT_MS = 5000;
+export function createEngineWorker() {
+  let worker = null, nextId = 0;
+  const pending = new Map();
+  const failAll = () => { for (const r of pending.values()) r(null); pending.clear(); };
+  const start = () => {
+    const w = worker = new Worker(new URL('./engine-worker.js', import.meta.url));
+    w.unref();
+    w.on('message', ({ id, move }) => { pending.get(id)?.(move); pending.delete(id); });
+    // Only the current worker's failure counts: a late event from a replaced one must not strand the new one's requests.
+    const dead = () => { if (w !== worker) return; worker = null; failAll(); };
+    w.on('error', dead);
+    w.on('exit', dead);
+    return w;
+  };
+  return {
+    choose: (fen, level) => new Promise(resolve => {
+      const id = nextId++, w = worker ?? start();
+      const timer = setTimeout(() => { if (pending.has(id) && w === worker) { worker = null; failAll(); w.terminate(); } }, REQUEST_TIMEOUT_MS);
+      timer.unref();
+      pending.set(id, move => { clearTimeout(timer); resolve(move); });
+      w.postMessage({ id, fen, level });
+    }),
+    close() { const w = worker; worker = null; failAll(); w?.terminate(); },
+  };
 }

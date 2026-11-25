@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Chess } from 'chess.js';
-import { chooseMove, LEVELS } from './engine.js';
+import { chooseMove, createEngineWorker, LEVELS } from './engine.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const PORT = Number(process.env.PORT) || 3000;
@@ -210,6 +210,27 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
     s.send(text);
   };
   const perIp = new Map();
+  const engine = createEngineWorker();
+  server.on('close', () => engine.close());
+  // Think in the worker; apply the result only if the room and position are still the ones it was asked about.
+  const think = room => {
+    const g = room.game;
+    if (room.thinking || !g.computerToMove()) return;
+    const fen = g.chess.fen(), color = g.computer.color;
+    room.thinking = true;
+    engine.choose(fen, g.computer.level).then(move => {
+      room.thinking = false;
+      if (![...rooms.values()].includes(room)) return;
+      if (g.chess.fen() !== fen || !g.computerToMove()) return push(room); // stale: push reschedules if the computer is still to move
+      if (move && g.move(color, move) === null) room.cpuFails = 0;
+      else if ((room.cpuFails = (room.cpuFails ?? 0) + 1) > 2) { // the search keeps failing: play any legal move so the game goes on
+        const legal = g.chess.moves({ verbose: true }), m = legal[Math.floor(Math.random() * legal.length)];
+        g.move(color, { from: m.from, to: m.to, promotion: m.promotion });
+        room.cpuFails = 0;
+      }
+      push(room);
+    });
+  };
   const push = room => {
     clearTimeout(room.flag);
     const g = room.game;
@@ -219,7 +240,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
     }
     clearTimeout(room.cpu);
     if (g.computerToMove()) {
-      room.cpu = setTimeout(() => { if (g.computerMove()) push(room); }, CPU_THINK_MS);
+      room.cpu = setTimeout(() => think(room), CPU_THINK_MS);
       room.cpu.unref();
     }
     for (const c of ['w', 'b']) {
