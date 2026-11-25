@@ -57,6 +57,7 @@
       <button id="claim" hidden>Claim draw</button>
       <button id="resign">Resign</button>
       <button id="rematch" hidden>Rematch</button>
+      <button id="mute" aria-pressed="false">Sound: on</button>
     </div>
     <div id="moves"></div>
   </div>
@@ -69,13 +70,36 @@ const GLYPH = { k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟' };
 const $ = id => document.getElementById(id);
 let ws, st = null, color = null, sel = null, room = '';
 
+// Move sounds: tiny synthesized tones, no audio files. The kind comes from the newest move's SAN.
+let audio = null, muted = false;
+try { muted = localStorage.getItem('chess-muted') === '1'; } catch {}
+function tone(freq, start, len, type = 'sine', vol = 0.15) {
+  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + start;
+  o.type = type; o.frequency.value = freq; o.connect(g); g.connect(audio.destination);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + len);
+  o.start(t); o.stop(t + len);
+}
+function sound(san, over) {
+  if (muted) return;
+  try {
+    audio ??= new AudioContext();
+    if (audio.state === 'suspended') audio.resume();
+    if (over) { tone(392, 0, .25, 'triangle'); tone(262, .18, .45, 'triangle'); }
+    else if (san.includes('+')) { tone(880, 0, .12, 'square', .08); tone(880, .14, .12, 'square', .08); }
+    else if (san.includes('x')) { tone(180, 0, .12, 'sawtooth', .12); tone(120, .03, .14, 'square', .08); }
+    else if (san.startsWith('O-O')) { tone(300, 0, .07, 'triangle'); tone(380, .09, .08, 'triangle'); }
+    else tone(260, 0, .08, 'triangle');
+  } catch {}
+}
+function setMute() { $('mute').textContent = muted ? 'Sound: off' : 'Sound: on'; $('mute').setAttribute('aria-pressed', muted); }
+
 function connect(code, spectate) {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
   ws.onopen = () => ws.send(JSON.stringify({ type:'join', room:code, spectate, minutes:+$('minutes').value, increment:+$('increment').value, vs:$('vs').value || undefined, play:$('play').value, token: localStorage.getItem('chess-token-' + code) || undefined }));
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
     if (m.type === 'joined') { color = m.color; room = m.room; localStorage.setItem('chess-token-' + m.room, m.token); $('lobby').hidden = $('rooms').hidden = true; $('game').hidden = false; }
-    else if (m.type === 'state') { if (!st || st.fen !== m.fen) sel = null; st = m; clockAt = Date.now(); color = m.you; render(); }
+    else if (m.type === 'state') { if (!st || st.fen !== m.fen) sel = null; if (st) { const ended = !st.result && !!m.result; if (m.history.length === st.history.length + 1) sound(m.history.at(-1), ended); else if (ended) sound('', true); } st = m; clockAt = Date.now(); color = m.you; render(); }
     else if (m.type === 'error') { if (!st) { alert(m.message); ws.close(); listRooms(); } else $('status').textContent = m.message; }
   };
   ws.onclose = () => { if (st) $('status').textContent = 'Disconnected — reload to rejoin.'; };
@@ -116,6 +140,8 @@ $('decline').onclick = () => send({ type:'action', action:'decline' });
 $('claim').onclick = () => send({ type:'action', action:'claim' });
 $('resign').onclick = () => { if (confirm('Resign?')) send({ type:'action', action:'resign' }); };
 $('rematch').onclick = () => send({ type:'rematch' });
+$('mute').onclick = () => { muted = !muted; try { localStorage.setItem('chess-muted', muted ? '1' : '0'); } catch {} setMute(); };
+setMute();
 
 const fmt = ms => { const t = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 let clockAt = 0;

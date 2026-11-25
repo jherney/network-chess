@@ -46,6 +46,7 @@ The challenge is the other person, or the computer at the strength you pick. The
 - [x] Keyboard and screen-reader friendly board
 - [x] Computer opponent: "Play the computer" in the lobby; you choose your colour and one of three strengths (easy, medium, hard); it uses the same board, draws, resign and clock *(guessed)*
 - [x] Spectators and an open-rooms list: the lobby lists every room (settings, state, who is watching) with Join for a free seat and Watch for any room; spectators see the same live board and clocks, read-only, up to 20 a room *(guessed)*
+- [x] Move sounds: a short synthesized tone for a move, capture, check, castling and the end of a game, with a Sound on/off button (remembered in the browser) *(guessed)*
 - [x] Last-move highlight and captured pieces: both squares of the last move are tinted, and each side's captures are shown beside its clock, most valuable first *(guessed)*
 
 ## Your systems
@@ -69,7 +70,7 @@ The challenge is the other person, or the computer at the strength you pick. The
 2. Done: computer opponent, a small engine written here and played as a server-side seat, so it shares the move, clock, draw and reconnect flow; three strengths.
 3. Done: spectators and an open-rooms list.
 4. Done: last-move highlight and captured pieces.
-5. Later, if wanted: move sounds.
+5. Done: move sounds.
 
 ---
 **Kill condition:** none: the game is built and working; further work is optional.
