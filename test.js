@@ -254,5 +254,21 @@ b2.close();
   assert.equal(room.game.chess.history().length, 0);
   sc.close();
 }
+// Computer retry path: a failed search is retried; after three failures a random legal move is played
+for (const [name, script, first] of [['RETRY', [null, null, { from: 'e2', to: 'e4' }], 'e4'], ['FAIL3', [], null]]) {
+  let calls = 0;
+  const stub = { choose: async () => script[calls++] ?? null, close() {} };
+  const s2 = createServer({ engine: stub }); await new Promise(r => s2.listen(0, r));
+  const ws = new WebSocket(`ws://localhost:${s2.address().port}`);
+  await new Promise(r => ws.on('open', r));
+  ws.send(JSON.stringify({ type: 'join', room: name, vs: 'hard', play: 'b' }));
+  const waitFor = async (cond, ms) => { for (const end = Date.now() + ms; Date.now() < end && !cond();) await new Promise(r => setTimeout(r, 10)); return cond(); };
+  const room = () => s2.rooms.get(name);
+  assert.ok(await waitFor(() => room()?.game.chess.history().length >= 1, 5000), `${name}: the computer moved after failed searches`);
+  assert.equal(calls, 3, `${name}: three searches were made`);
+  if (first) assert.equal(room().game.chess.history()[0], first);
+  assert.ok(await waitFor(() => room().thinking === false, 2000)); assert.equal(room().cpuFails, 0);
+  ws.close(); s2.close();
+}
 console.log('all tests passed');
 for (const w of [c]) w.close(); server.close(); process.exit(0);

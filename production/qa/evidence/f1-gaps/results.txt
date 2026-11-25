@@ -1,0 +1,9 @@
+F1 gaps, headless browse run (PORT=3170, room "promo", White in browser, Black scripted over ws).
+Game: 1.h4 g5 2.hxg5 h6 3.gxh6 Nf6 4.h7 Rg8, then White clicks h7 then g8 (hxg8=?).
+Promotion Esc (after fix: oncancel no longer clears the selection):
+  dialog open after click on g8: true   (promo-dialog-open.png)
+  after Escape: dialog open false; h7 has class "sel" (aria-selected=true); g8 still "tgt"; no move sent (pawn still on h7). (promo-after-esc.png)
+  retry: click g8 -> dialog open true; Esc; click h8 (other target) -> dialog open true.
+Layout with chat visible (phone-360-chat.png):
+  360x740: scrollWidth 360 == innerWidth 360; board, clocks, Offer draw/Resign/Sound, chat input and Send all within 0..360.
+  320x740: scrollWidth 320 == innerWidth 320; no visible element outside 0..320. No CSS change needed.
