@@ -34,6 +34,11 @@
   .w { color:#fff; text-shadow:0 0 2px #000,0 0 2px #000,0 0 2px #000; } .b { color:#111; }
   .coord { position:absolute; font-size:10px; color:#000a; } .coord.f { right:2px; bottom:1px; } .coord.r { left:2px; top:1px; }
   #controls { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  #chat { margin-top:12px; max-width:560px; }
+  #chat-log { height:7rem; overflow-y:auto; font-size:.9rem; padding:6px 8px; border:1px solid #444; border-radius:6px; background:#1a1a1a; }
+  #chat-log b { color:#9cf; }
+  #chat-form { display:flex; gap:6px; margin-top:6px; }
+  #chat-text { flex:1; min-width:0; }
   #count { margin-top:12px; font-size:.9rem; color:#bbb; }
   #moves { margin-top:4px; font-family:monospace; font-size:.9rem; color:#bbb; }
   dialog { background:#3a3733; color:var(--fg); border:1px solid #666; border-radius:8px; }
@@ -60,6 +65,7 @@
       <button id="rematch" hidden>Rematch</button>
       <button id="mute" aria-pressed="false">Sound: on</button>
     </div>
+    <div id="chat"><div id="chat-log" role="log" aria-live="polite" aria-label="Chat"></div><form id="chat-form"><input id="chat-text" maxlength="200" placeholder="Say something" aria-label="Chat message" autocomplete="off"><button>Send</button></form></div>
     <div id="count"></div>
     <div id="moves"></div>
   </div>
@@ -81,17 +87,25 @@ function tone(freq, start, len, type = 'sine', vol = 0.15) {
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + len);
   o.start(t); o.stop(t + len);
 }
-function sound(san, over) {
+function sound(san, over, ping) {
   if (muted) return;
   try {
     audio ??= new AudioContext();
     if (audio.state === 'suspended') audio.resume();
-    if (over) { tone(392, 0, .25, 'triangle'); tone(262, .18, .45, 'triangle'); }
+    if (ping) tone(660, 0, .06, 'sine', .08);
+    else if (over) { tone(392, 0, .25, 'triangle'); tone(262, .18, .45, 'triangle'); }
     else if (san.includes('+')) { tone(880, 0, .12, 'square', .08); tone(880, .14, .12, 'square', .08); }
     else if (san.includes('x')) { tone(180, 0, .12, 'sawtooth', .12); tone(120, .03, .14, 'square', .08); }
     else if (san.startsWith('O-O')) { tone(300, 0, .07, 'triangle'); tone(380, .09, .08, 'triangle'); }
     else tone(260, 0, .08, 'triangle');
   } catch {}
+}
+function mine() { return color === 'w' ? 'White' : color === 'b' ? 'Black' : 'Spectator'; }
+function addChat(m) {
+  const log = $('chat-log'), line = document.createElement('div'), who = document.createElement('b');
+  who.textContent = m.from + ': '; line.append(who, document.createTextNode(m.text)); log.append(line);
+  while (log.children.length > 50) log.firstChild.remove();
+  log.scrollTop = log.scrollHeight;
 }
 function setMute() { $('mute').textContent = muted ? 'Sound: off' : 'Sound: on'; $('mute').setAttribute('aria-pressed', muted); }
 
@@ -102,6 +116,8 @@ function connect(code, spectate) {
     const m = JSON.parse(ev.data);
     if (m.type === 'joined') { color = m.color; room = m.room; localStorage.setItem('chess-token-' + m.room, m.token); $('lobby').hidden = $('rooms').hidden = true; $('game').hidden = false; }
     else if (m.type === 'state') { if (!st || st.fen !== m.fen) sel = null; if (st) { const ended = !st.result && !!m.result; if (m.history.length === st.history.length + 1) sound(m.history.at(-1), ended); else if (ended) sound('', true); } st = m; clockAt = Date.now(); color = m.you; render(); }
+    else if (m.type === 'chatlog') { $('chat-log').textContent = ''; m.log.forEach(addChat); }
+    else if (m.type === 'chat') { addChat(m); if (m.from !== mine()) sound('', false, true); }
     else if (m.type === 'error') { if (!st) { alert(m.message); ws.close(); listRooms(); } else $('status').textContent = m.message; }
   };
   ws.onclose = () => { if (st) $('status').textContent = 'Disconnected — reload to rejoin.'; };
@@ -142,6 +158,7 @@ $('decline').onclick = () => send({ type:'action', action:'decline' });
 $('claim').onclick = () => send({ type:'action', action:'claim' });
 $('resign').onclick = () => { if (confirm('Resign?')) send({ type:'action', action:'resign' }); };
 $('rematch').onclick = () => send({ type:'rematch' });
+$('chat-form').onsubmit = e => { e.preventDefault(); const t = $('chat-text').value.trim(); if (t) send({ type:'chat', text:t }); $('chat-text').value = ''; };
 $('mute').onclick = () => { muted = !muted; try { localStorage.setItem('chess-muted', muted ? '1' : '0'); } catch {} setMute(); };
 setMute();
 

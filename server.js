@@ -31,6 +31,8 @@ function maxRepetition(chess) {
   return max;
 }
 
+const MAX_ROOMS = 200, MAX_CONNS_PER_IP = 30, MAX_BUFFERED = 1 << 20; // abuse limits: rooms, sockets per address, unsent bytes before a slow client is dropped
+const CHAT_MAX = 200, CHAT_KEEP = 50, CHAT_GAP_MS = 250; // chat: characters per line, lines kept per room, minimum gap between one socket's lines
 export const CLOCK_MINUTES = [0, 1, 3, 5, 10, 15]; // 0 = untimed
 export const CLOCK_INCREMENTS = [0, 2, 3, 5, 10]; // seconds added after each move
 
@@ -134,6 +136,7 @@ export class Game {
     return !this.result && (maxRepetition(this.chess) >= 3 || halfmoves(this.chess) >= 100);
   }
   act(color, type) {
+    this.expire(); // a fallen flag ends the game before any resign, claim or draw can
     if (this.result) return 'game over';
     if (type === 'resign') this.result = { winner: color === 'w' ? 'b' : 'w', reason: 'resignation' };
     else if (type === 'claim') {
@@ -196,7 +199,17 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
     });
   });
   const rooms = new Map(); // code -> { game, sockets: {w,b} }
-  const wss = new WebSocketServer({ server, maxPayload: 1024 });
+  // Same-origin pages only (or non-browser clients with no Origin): another site cannot drive a visitor's browser into the game.
+  const wss = new WebSocketServer({ server, maxPayload: 1024, verifyClient: ({ req }) => {
+    const o = req.headers.origin;
+    if (!o) return true;
+    try { return new URL(o).host === req.headers.host; } catch { return false; }
+  } });
+  const deliver = (s, text) => { // a client that stopped reading is dropped, not buffered without limit
+    if (s.bufferedAmount > MAX_BUFFERED) return s.terminate();
+    s.send(text);
+  };
+  const perIp = new Map();
   const push = room => {
     clearTimeout(room.flag);
     const g = room.game;
@@ -211,10 +224,10 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
     }
     for (const c of ['w', 'b']) {
       const s = room.sockets[c];
-      if (s?.readyState === 1) s.send(JSON.stringify(room.game.view(c)));
+      if (s?.readyState === 1) deliver(s, JSON.stringify(room.game.view(c)));
     }
     const watching = JSON.stringify(room.game.view(null));
-    for (const s of room.spectators) if (s.readyState === 1) s.send(watching);
+    for (const s of room.spectators) if (s.readyState === 1) deliver(s, watching);
   };
   // Drop connections that stopped answering pings (sleeping laptop, lost Wi-Fi).
   const heartbeat = setInterval(() => {
@@ -225,8 +238,13 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
     }
   }, heartbeatMs).unref();
   wss.on('close', () => clearInterval(heartbeat));
-  wss.on('connection', ws => {
+  wss.on('connection', (ws, req) => {
     let room = null;
+    const ip = req.socket.remoteAddress;
+    if ((perIp.get(ip) ?? 0) >= MAX_CONNS_PER_IP) return ws.terminate();
+    perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
+    ws.on('close', () => { const n = perIp.get(ip) - 1; n > 0 ? perIp.set(ip, n) : perIp.delete(ip); });
+    ws.on('error', () => ws.terminate()); // an oversized or malformed frame must not become an uncaught exception
     ws.alive = true;
     ws.on('pong', () => { ws.alive = true; });
     const err = message => ws.send(JSON.stringify({ type: 'error', message }));
@@ -234,6 +252,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
       let m;
       try { m = JSON.parse(raw); } catch { return err('bad json'); }
       if (!m || typeof m !== 'object') return err('bad message');
+      if (ws.replaced) return; // a newer connection took this seat
       if (m.type === 'join') {
         if (room) return err('already joined');
         const code = String(m.room || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
@@ -244,27 +263,43 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
           if (r.spectators.size >= maxSpectators) return err('too many spectators');
           room = r; ws.color = null; r.spectators.add(ws);
           ws.send(JSON.stringify({ type: 'joined', room: code, color: null }));
+          if (r.chat.length) ws.send(JSON.stringify({ type: 'chatlog', log: r.chat }));
           return ws.send(JSON.stringify(r.game.view(null)));
         }
-        const token = typeof m.token === 'string' && m.token.length <= 64 ? m.token : randomUUID();
+        const token = typeof m.token === 'string' && m.token.length >= 8 && m.token.length <= 64 && m.token !== CPU ? m.token : randomUUID();
         if (!rooms.has(code)) {
+          if (rooms.size >= MAX_ROOMS) return err('too many rooms');
           const game = new Game(CLOCK_MINUTES.includes(m.minutes) ? m.minutes : 0, Date.now, CLOCK_INCREMENTS.includes(m.increment) ? m.increment : 0);
           if (Object.hasOwn(LEVELS, m.vs)) { // play the computer; m.play is the human's colour
             const human = m.play === 'w' || m.play === 'b' ? m.play : Math.random() < 0.5 ? 'w' : 'b';
             game.addComputer(human === 'w' ? 'b' : 'w', m.vs);
           }
-          rooms.set(code, { game, sockets: {}, spectators: new Set() });
+          rooms.set(code, { game, sockets: {}, spectators: new Set(), chat: [] });
         }
         const r = rooms.get(code);
         const c = r.game.seat(token);
         if (!c) return err('room is full');
         clearTimeout(r.idle);
-        r.sockets[c]?.close(); // same seat opened elsewhere: the newer connection wins
+        const old = r.sockets[c]; // same seat opened elsewhere: the newer connection wins, the old one stops at once
+        if (old) { old.replaced = true; old.terminate(); }
         room = r; ws.color = c; r.sockets[c] = ws; r.game.online[c] = true;
         ws.send(JSON.stringify({ type: 'joined', room: code, token, color: c }));
+        if (r.chat.length) ws.send(JSON.stringify({ type: 'chatlog', log: r.chat }));
         return push(r);
       }
       if (!room) return err('join a room first');
+      if (m.type === 'chat') { // players and spectators; the last CHAT_KEEP lines are kept for late joiners
+        const text = typeof m.text === 'string' ? m.text.trim().slice(0, CHAT_MAX) : '';
+        const now = Date.now();
+        if (!text || now - (ws.lastChat ?? 0) < CHAT_GAP_MS) return;
+        ws.lastChat = now;
+        const line = { from: ws.color === 'w' ? 'White' : ws.color === 'b' ? 'Black' : 'Spectator', text };
+        room.chat.push(line);
+        if (room.chat.length > CHAT_KEEP) room.chat.shift();
+        const out = JSON.stringify({ type: 'chat', ...line });
+        for (const s of [room.sockets.w, room.sockets.b, ...room.spectators]) if (s?.readyState === 1) deliver(s, out);
+        return;
+      }
       if (!ws.color) return err('spectators cannot play');
       let e = null;
       if (m.type === 'move') e = room.game.move(ws.color, m);
@@ -287,6 +322,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
       if (!room.sockets.w && !room.sockets.b) {
         room.idle = setTimeout(() => {
           for (const [k, v] of rooms) if (v === room) rooms.delete(k);
+          clearTimeout(room.flag); clearTimeout(room.cpu);
           for (const s of room.spectators) s.close();
         }, roomIdleMs);
         room.idle.unref();
