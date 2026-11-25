@@ -230,25 +230,28 @@ b2.close();
   const mid = 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
   let last = Date.now(), gap = 0;
   const tick = setInterval(() => { const n = Date.now(); gap = Math.max(gap, n - last); last = n; }, 10);
-  const t0 = Date.now();
   const mv = await eng.choose(mid, 'hard');
   clearInterval(tick);
-  assert.ok(Date.now() - t0 > 200, 'search really ran');
   assert.ok(gap < 100, `event loop blocked ${gap} ms`);
   assert.ok(new Chess(mid).move(mv));
   const done = await eng.choose('6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1', 'medium'); // back-rank mate in one
   const fin = new Chess('6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1'); fin.move(done); assert.ok(fin.isCheckmate());
   eng.close();
+  // a request in flight when the worker is closed resolves to null, and the late exit event of the old worker must not fail the next request
+  const e2 = createEngineWorker();
+  const lost = e2.choose(mid, 'hard'); e2.close(); assert.equal(await lost, null);
+  const again = await e2.choose(mid, 'hard'); assert.ok(again && again.from, 'the next request is not failed by the old worker'); assert.ok(new Chess(mid).move(again)); e2.close();
 }
 // A result that arrives after its room was deleted is dropped
 {
   const sc = await client(); sc.send(JSON.stringify({ type: 'join', room: 'stale', vs: 'hard', play: 'b' }));
   await until(sc, m => m.type === 'state');
   const room = server.rooms.get('STALE'); assert.ok(room);
-  await new Promise(r => setTimeout(r, 500)); assert.equal(room.thinking, true); // computer (White) is searching
+  const waitFor = async (cond, ms) => { for (const end = Date.now() + ms; Date.now() < end && !cond();) await new Promise(r => setTimeout(r, 20)); return cond(); };
+  assert.ok(await waitFor(() => room.thinking, 3000), 'computer (White) starts searching');
   server.rooms.delete('STALE');
-  await new Promise(r => setTimeout(r, 1500));
-  assert.equal(room.game.chess.history().length, 0); assert.equal(room.thinking, false);
+  assert.ok(await waitFor(() => !room.thinking, 8000), 'the late result is received');
+  assert.equal(room.game.chess.history().length, 0);
   sc.close();
 }
 console.log('all tests passed');

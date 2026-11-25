@@ -220,9 +220,15 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
     room.thinking = true;
     engine.choose(fen, g.computer.level).then(move => {
       room.thinking = false;
-      const live = [...rooms.values()].includes(room);
-      if (live && move && g.computerToMove() && g.chess.fen() === fen && g.move(color, move) === null) push(room);
-      else if (live && (move || g.chess.fen() !== fen)) push(room); // stale: reschedule if the computer is still to move
+      if (![...rooms.values()].includes(room)) return;
+      if (g.chess.fen() !== fen || !g.computerToMove()) return push(room); // stale: push reschedules if the computer is still to move
+      if (move && g.move(color, move) === null) room.cpuFails = 0;
+      else if ((room.cpuFails = (room.cpuFails ?? 0) + 1) > 2) { // the search keeps failing: play any legal move so the game goes on
+        const legal = g.chess.moves({ verbose: true }), m = legal[Math.floor(Math.random() * legal.length)];
+        g.move(color, { from: m.from, to: m.to, promotion: m.promotion });
+        room.cpuFails = 0;
+      }
+      push(room);
     });
   };
   const push = room => {
