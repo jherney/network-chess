@@ -223,5 +223,33 @@ a.close();
 await new Promise(r => setTimeout(r, 200));
 assert.equal(server.rooms.has('X1'), false);
 b2.close();
+// Engine worker: the event loop stays responsive during a hard search, and the answer is legal
+{
+  const { createEngineWorker } = await import('./engine.js');
+  const eng = createEngineWorker();
+  const mid = 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
+  let last = Date.now(), gap = 0;
+  const tick = setInterval(() => { const n = Date.now(); gap = Math.max(gap, n - last); last = n; }, 10);
+  const t0 = Date.now();
+  const mv = await eng.choose(mid, 'hard');
+  clearInterval(tick);
+  assert.ok(Date.now() - t0 > 200, 'search really ran');
+  assert.ok(gap < 100, `event loop blocked ${gap} ms`);
+  assert.ok(new Chess(mid).move(mv));
+  const done = await eng.choose('6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1', 'medium'); // back-rank mate in one
+  const fin = new Chess('6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1'); fin.move(done); assert.ok(fin.isCheckmate());
+  eng.close();
+}
+// A result that arrives after its room was deleted is dropped
+{
+  const sc = await client(); sc.send(JSON.stringify({ type: 'join', room: 'stale', vs: 'hard', play: 'b' }));
+  await until(sc, m => m.type === 'state');
+  const room = server.rooms.get('STALE'); assert.ok(room);
+  await new Promise(r => setTimeout(r, 500)); assert.equal(room.thinking, true); // computer (White) is searching
+  server.rooms.delete('STALE');
+  await new Promise(r => setTimeout(r, 1500));
+  assert.equal(room.game.chess.history().length, 0); assert.equal(room.thinking, false);
+  sc.close();
+}
 console.log('all tests passed');
 for (const w of [c]) w.close(); server.close(); process.exit(0);

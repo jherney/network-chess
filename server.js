@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Chess } from 'chess.js';
-import { chooseMove, LEVELS } from './engine.js';
+import { chooseMove, createEngineWorker, LEVELS } from './engine.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const PORT = Number(process.env.PORT) || 3000;
@@ -210,6 +210,21 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
     s.send(text);
   };
   const perIp = new Map();
+  const engine = createEngineWorker();
+  server.on('close', () => engine.close());
+  // Think in the worker; apply the result only if the room and position are still the ones it was asked about.
+  const think = room => {
+    const g = room.game;
+    if (room.thinking || !g.computerToMove()) return;
+    const fen = g.chess.fen(), color = g.computer.color;
+    room.thinking = true;
+    engine.choose(fen, g.computer.level).then(move => {
+      room.thinking = false;
+      const live = [...rooms.values()].includes(room);
+      if (live && move && g.computerToMove() && g.chess.fen() === fen && g.move(color, move) === null) push(room);
+      else if (live && (move || g.chess.fen() !== fen)) push(room); // stale: reschedule if the computer is still to move
+    });
+  };
   const push = room => {
     clearTimeout(room.flag);
     const g = room.game;
@@ -219,7 +234,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
     }
     clearTimeout(room.cpu);
     if (g.computerToMove()) {
-      room.cpu = setTimeout(() => { if (g.computerMove()) push(room); }, CPU_THINK_MS);
+      room.cpu = setTimeout(() => think(room), CPU_THINK_MS);
       room.cpu.unref();
     }
     for (const c of ['w', 'b']) {

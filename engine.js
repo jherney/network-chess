@@ -2,6 +2,7 @@
 // It only ever returns a move chess.js lists as legal. Strength is the search depth; the deepest level
 // also has a time budget (it deepens one ply at a time and keeps the last depth it finished), because it
 // runs inside the server process and must not hold it up for long.
+import { Worker } from 'node:worker_threads';
 import { Chess } from 'chess.js';
 
 export const LEVELS = { easy: 1, medium: 2, hard: 3 };
@@ -42,8 +43,8 @@ function ordered(chess) {
 function search(chess, depth, alpha, beta, ply, deadline) {
   if (chess.isCheckmate()) return -MATE + ply;
   if (chess.isDraw()) return 0;
+  if (Date.now() > deadline) throw TIMEOUT; // checked at leaves too, so the budget is hard
   if (depth === 0) return (chess.turn() === 'w' ? 1 : -1) * evaluate(chess);
-  if (Date.now() > deadline) throw TIMEOUT;
   let best = -Infinity;
   for (const m of ordered(chess)) {
     chess.move(m.san);
@@ -88,4 +89,27 @@ export function chooseMove(game, level = 'medium', random = Math.random) {
 function pick(list, random) {
   const m = list[Math.floor(random() * list.length)];
   return { from: m.from, to: m.to, promotion: m.promotion };
+}
+
+// Async variant for the server: one reusable worker thread. Returns { choose, close }.
+export function createEngineWorker() {
+  let worker = null, nextId = 0;
+  const pending = new Map();
+  const fail = () => { for (const r of pending.values()) r(null); pending.clear(); worker = null; };
+  const start = () => {
+    worker = new Worker(new URL('./engine-worker.js', import.meta.url));
+    worker.unref();
+    worker.on('message', ({ id, move }) => { pending.get(id)?.(move); pending.delete(id); });
+    worker.on('error', fail);
+    worker.on('exit', fail);
+    return worker;
+  };
+  return {
+    choose: (fen, level) => new Promise(resolve => {
+      const id = nextId++;
+      pending.set(id, resolve);
+      (worker ?? start()).postMessage({ id, fen, level });
+    }),
+    close() { const w = worker; worker = null; w?.terminate(); },
+  };
 }
