@@ -34,7 +34,8 @@
   .w { color:#fff; text-shadow:0 0 2px #000,0 0 2px #000,0 0 2px #000; } .b { color:#111; }
   .coord { position:absolute; font-size:10px; color:#000a; } .coord.f { right:2px; bottom:1px; } .coord.r { left:2px; top:1px; }
   #controls { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
-  #moves { margin-top:12px; font-family:monospace; font-size:.9rem; color:#bbb; }
+  #count { margin-top:12px; font-size:.9rem; color:#bbb; }
+  #moves { margin-top:4px; font-family:monospace; font-size:.9rem; color:#bbb; }
   dialog { background:#3a3733; color:var(--fg); border:1px solid #666; border-radius:8px; }
   dialog button { font-size:2rem; }
   [hidden] { display:none !important; }
@@ -59,6 +60,7 @@
       <button id="rematch" hidden>Rematch</button>
       <button id="mute" aria-pressed="false">Sound: on</button>
     </div>
+    <div id="count"></div>
     <div id="moves"></div>
   </div>
   <dialog id="promo"><button data-p="q">♛</button><button data-p="r">♜</button><button data-p="b">♝</button><button data-p="n">♞</button></dialog>
@@ -215,6 +217,8 @@ function render() {
   $('rematch').hidden = !over;
   $('rematch').disabled = st.rematch.includes(color);
   $('rematch').textContent = st.rematch.includes(color) ? 'Waiting for opponent…' : st.rematch.length ? 'Accept rematch' : 'Rematch (swap colours)';
+  const n = st.history.length;
+  $('count').textContent = n ? `Move ${Math.ceil(n / 2)} · ${n} ${n === 1 ? 'half-move' : 'half-moves'}` : 'No moves yet';
   $('moves').textContent = st.history.map((m, i) => i % 2 ? m : `${i / 2 + 1}. ${m}`).join(' ');
 }
 

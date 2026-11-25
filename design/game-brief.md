@@ -46,6 +46,7 @@ The challenge is the other person, or the computer at the strength you pick. The
 - [x] Keyboard and screen-reader friendly board
 - [x] Computer opponent: "Play the computer" in the lobby; you choose your colour and one of three strengths (easy, medium, hard); it uses the same board, draws, resign and clock *(guessed)*
 - [x] Spectators and an open-rooms list: the lobby lists every room (settings, state, who is watching) with Join for a free seat and Watch for any room; spectators see the same live board and clocks, read-only, up to 20 a room *(guessed)*
+- [x] Move counter: the full-move number and half-moves played, shown above the move list *(guessed)*
 - [x] Move sounds: a short synthesized tone for a move, capture, check, castling and the end of a game, with a Sound on/off button (remembered in the browser) *(guessed)*
 - [x] Last-move highlight and captured pieces: both squares of the last move are tinted, and each side's captures are shown beside its clock, most valuable first *(guessed)*
 
