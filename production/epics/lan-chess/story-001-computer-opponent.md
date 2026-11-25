@@ -1,7 +1,7 @@
 # Story 001: Computer opponent
 
 > **Epic**: lan-chess
-> **Status**: In Progress
+> **Status**: Complete
 > **Layer**: Feature
 > **Type**: Integration
 > **Estimate**: L
@@ -81,3 +81,20 @@
 
 - Depends on: None
 - Unlocks: None
+
+## Completion Notes
+**Completed**: 2026-11-25
+**Criteria**: 5/7 passing (deferred to a playtest: the computer's clock never flagging, and reloading mid-game)
+**Deviations**: None. Out of scope, for awareness: `.gitignore` was modified in the working tree and is not part of this story.
+**Test Evidence**: waived at qa.level minimal (tests were written; `npm test` passed); screenshots in `production/qa/evidence/story-001-computer-opponent/`
+**Reviewed by**: self, no independent review
+
+## Calls beyond the design
+- The computer is a seat on the server, not a browser worker (`server.js`) · kept 2026-11-25
+- Own small engine, no dependency (`engine.js`) · kept 2026-11-25
+- Hard thinks up to 1.2 s per move and holds up the server meanwhile (`engine.js`) · kept 2026-11-25
+- Easy plays a random move one time in five (`engine.js`) · kept 2026-11-25
+- The computer waits 0.4 s before replying (`server.js`) · kept 2026-11-25
+- It always declines draws and the Offer button is hidden against it (`server.js`, `public/index.html`) · kept 2026-11-25
+- It accepts rematches at once (`server.js`) · kept 2026-11-25
+- The colour default is Random (`public/index.html`) · kept 2026-11-25

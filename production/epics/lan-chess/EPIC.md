@@ -13,4 +13,4 @@
 
 | # | Story | Type | Status | ADR |
 |---|-------|------|--------|-----|
-| 001 | Computer opponent | Integration | Ready | N/A |
+| 001 | Computer opponent | Integration | Complete | N/A |
