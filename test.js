@@ -50,6 +50,31 @@ t = 4000; play(g, [['e7','e5']]); assert.equal(g.time.b, 59000); // 60 - 4 + 3
 t = 6000; play(g, [['g1','f3']]); assert.equal(g.time.w, 61000); // White's clock ran 4000 to 6000: 60 - 2 + 3
 
 
+// Computer opponent: legal moves at every level, finds mate in one, wins material, declines draws, accepts rematch
+import { chooseMove } from './engine.js';
+import { Chess } from 'chess.js';
+for (const level of ['easy', 'medium', 'hard']) {
+  const ch = new Chess();
+  for (let i = 0; i < 12 && !ch.isGameOver(); i++) {
+    const m = chooseMove(ch, level);
+    assert.ok(ch.moves({ verbose: true }).some(x => x.from === m.from && x.to === m.to), `${level} played an illegal move`);
+    ch.move(m);
+  }
+}
+const mate = new Chess('6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1'); // Ra8#
+for (const level of ['medium', 'hard']) assert.equal(chooseMove(mate, level).to, 'a8');
+const free = new Chess('4k3/8/8/3q4/8/8/8/3RK3 w - - 0 1'); // Rxd5 wins the queen
+assert.equal(chooseMove(free, 'hard').to, 'd5');
+assert.equal(chooseMove(new Chess('7k/5Q2/6K1/8/8/8/8/8 b - - 0 1')), null); // stalemate: no move
+
+g = new Game(); g.addComputer('b', 'medium');
+assert.equal(g.view('w').vs, 'medium'); assert.equal(g.seat('tok'), 'w'); assert.equal(g.seat('other'), null); // computer holds Black
+assert.equal(g.computerMove(), false); // White to move
+play(g, [['e2','e4']]); assert.ok(g.computerToMove()); assert.ok(g.computerMove()); assert.equal(g.chess.turn(), 'w');
+assert.equal(g.act('w', 'offer'), 'the computer declines a draw'); assert.equal(g.drawOffer, null);
+g.act('w', 'resign'); assert.equal(g.rematch('w'), true); // computer accepts at once
+assert.equal(g.computer.color, 'w'); assert.equal(g.players.w, 'computer'); assert.equal(g.players.b, 'tok'); assert.ok(g.computerToMove());
+
 // End-to-end over websockets
 const server = createServer({ roomIdleMs: 50, heartbeatMs: 100 });
 await new Promise(r => server.listen(0, r));
@@ -88,6 +113,23 @@ g.act('w', 'resign');
 assert.equal(g.rematch('w'), false); assert.deepEqual(g.view('b').rematch, ['w']);
 assert.equal(g.rematch('b'), true);
 assert.deepEqual(g.players, { w: 'B', b: 'A' }); assert.equal(g.result, null);
+
+// a computer room: human plays White, the server answers with its own move
+const ca = await client();
+ca.send(JSON.stringify({ type: 'join', room: 'cpu1', vs: 'easy', play: 'w' }));
+assert.equal((await until(ca, m => m.type === 'joined')).color, 'w');
+const first = await until(ca, m => m.type === 'state'); assert.equal(first.opponent, true); assert.equal(first.vs, 'easy');
+ca.send(JSON.stringify({ type: 'move', from: 'e2', to: 'e4' }));
+const reply = await until(ca, m => m.type === 'state' && m.history.length === 2); assert.equal(reply.turn, 'w');
+const hum = await client(); hum.send(JSON.stringify({ type: 'join', room: 'cpu1' }));
+assert.equal((await until(hum, m => m.type === 'error')).message, 'room is full'); hum.close();
+ca.send(JSON.stringify({ type: 'join', room: 'cpu2', vs: 'constructor' })); // not a real level: ignored in an existing join
+const cb = await client(); cb.send(JSON.stringify({ type: 'join', room: 'cpu3', vs: 'toString' }));
+assert.equal((await until(cb, m => m.type === 'state')).vs, null); cb.close();
+// computer plays White first when the human takes Black
+const cw = await client(); cw.send(JSON.stringify({ type: 'join', room: 'cpu4', vs: 'easy', play: 'b' }));
+const asBlack = await until(cw, m => m.type === 'state' && m.history.length === 1); assert.equal(asBlack.you, 'b');
+ca.close(); cw.close();
 
 // a timed room flags by itself on the server
 const ta = await client(), tb = await client();

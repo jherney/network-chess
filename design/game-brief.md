@@ -3,15 +3,17 @@
 ## In your words
 "LAN chess: two-player web chess over websockets" (the first commit's message; nothing else was said). Written from the built game, not from a description.
 
-**Pitch:** Two people on the same network open one web page, enter a shared room code, and play a complete, rules-correct game of chess with a clock. *(inferred (strong))*
+Next chapter, picked in brainstorm: "Play alone too" (a computer opponent so one person can play without a friend).
+
+**Pitch:** Two people on the same network open one web page, enter a shared room code, and play a complete, rules-correct game of chess with a clock, or one person plays the computer. *(inferred (strong))*
 
 **Genre:** two-player abstract strategy (chess) *(inferred (strong))*
 
-**Controls:** Click or Tab to a piece, then click or press Enter on a highlighted square to move; a dialog picks the promotion piece. Buttons for offer draw, accept, decline, claim draw, resign and rematch. *(inferred (strong))*
+**Controls:** Click or Tab to a piece, then click or press Enter on a highlighted square to move; a dialog picks the promotion piece. Buttons for offer draw, accept, decline, claim draw, resign and rematch; a "Play the computer" button in the lobby. *(inferred (strong))*
 
-**Question:** Can two people on one network start and finish a real game in under a minute, with no accounts or install? *(guessed)*
+**Question:** Can one person start a game against the computer in one click and get a fair, enjoyable game at a strength they pick? *(guessed)*
 
-**Hooks:** Zero setup: one `npm run start`, share a room code, play. The server is the referee: legal moves, draw rules and the clock are all enforced on it, and a refresh drops you back into your seat. *(inferred (strong))*
+**Hooks:** Zero setup: one `npm run start`, share a room code, play. The server is the referee: legal moves, draw rules and the clock are all enforced on it, and a refresh drops you back into your seat. The computer is a seat on the server, so it needs no extra install and no accounts. *(inferred (strong))*
 
 **Intent:** none.
 
@@ -24,7 +26,7 @@
 You open the page, type a room code, pick a time control (or leave the default) and press Join. The status line says you are White and are waiting for an opponent. The friend opens the same address, types the same code and joins; the status turns to "Your move". You click a pawn, see the legal squares marked, click one, and the move shows on both screens with the move list updating.
 
 ## Challenge
-There is no AI: the challenge is the other person. The pressure comes from the clock, which starts after White's first move, with flag fall ending the game on the server. A loss is a loss by checkmate, resignation or timeout; draws come by stalemate, dead position, agreement, or a claimed or automatic repetition and 50 or 75 move draw.
+The challenge is the other person, or the computer at the strength you pick. The pressure comes from the clock, which starts after White's first move, with flag fall ending the game on the server. A loss is a loss by checkmate, resignation or timeout; draws come by stalemate, dead position, agreement, or a claimed or automatic repetition and 50 or 75 move draw.
 
 ## Core loop
 - Take turns moving; the server accepts only legal moves for the side to move.
@@ -42,7 +44,7 @@ There is no AI: the challenge is the other person. The pressure comes from the c
 - [x] Rooms by code, two seats, reconnect to your seat after a reload
 - [x] Server-authoritative chess clock with 0/1/3/5/10/15 minutes and a 0/2/3/5/10 second increment
 - [x] Keyboard and screen-reader friendly board
-- [ ] Spectators and a list of open rooms
+- [x] Computer opponent: "Play the computer" in the lobby; you choose your colour and one of three strengths (easy, medium, hard); it uses the same board, draws, resign and clock *(guessed)*
 
 ## Your systems
 -
@@ -55,14 +57,16 @@ There is no AI: the challenge is the other person. The pressure comes from the c
 
 ## Out of scope
 - Accounts, ratings, matchmaking or play over the internet: it is for a trusted local network
-- A computer opponent or hints
+- Hints and move analysis
+- Spectators and an open-rooms list: later
 - Saved or replayable games, PGN export
 - Persistence: games live in server memory and end when the server restarts
 - Pieces drawn as art: Unicode glyphs only
 
 ## Build order
 1. Done: rules, rooms and reconnect over websockets, draw handling, resign and rematch, the clock with increment.
-2. Next, if wanted: spectators and an open-rooms list; then move highlights, captured pieces and sound.
+2. Done: computer opponent, a small engine written here and played as a server-side seat, so it shares the move, clock, draw and reconnect flow; three strengths.
+3. Later, if wanted: spectators and an open-rooms list; move highlights, captured pieces and sound.
 
 ---
 **Kill condition:** none: the game is built and working; further work is optional.
