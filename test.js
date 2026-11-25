@@ -223,6 +223,28 @@ a.close();
 await new Promise(r => setTimeout(r, 200));
 assert.equal(server.rooms.has('X1'), false);
 b2.close();
+// F6 reconnect: a force-closed player rejoins with the same token, same seat, exact state; opponent sees false then true
+{
+  const tok = 'reconnect-token-1234';
+  const w1 = await client(); w1.send(JSON.stringify({ type: 'join', room: 'rc', token: tok, minutes: 5 }));
+  assert.equal((await until(w1, m => m.type === 'joined')).color, 'w');
+  const o = await client(); o.send(JSON.stringify({ type: 'join', room: 'rc' }));
+  await until(o, m => m.type === 'state' && m.opponent);
+  w1.send(JSON.stringify({ type: 'move', from: 'e2', to: 'e4' })); await until(o, m => m.type === 'state' && m.history.length === 1);
+  const before = server.rooms.get('RC').game.view('w');
+  w1.terminate();
+  assert.equal((await until(o, m => m.type === 'state' && !m.opponent)).opponent, false);
+  const w2 = await client(); w2.send(JSON.stringify({ type: 'join', room: 'rc', token: tok, rejoin: true }));
+  const j = await until(w2, m => m.type === 'joined'); assert.equal(j.color, 'w'); assert.equal(j.token, tok);
+  const after = await until(w2, m => m.type === 'state');
+  assert.deepEqual({ ...after, clock: null }, { ...before, clock: null, opponent: true }); // exact, apart from the running clock reading
+  assert.equal(after.history.length, 1); assert.ok(after.opponent);
+  assert.equal((await until(o, m => m.type === 'state' && m.opponent)).opponent, true);
+  // a rejoin to a deleted room is refused instead of creating a fresh one
+  const w3 = await client(); w3.send(JSON.stringify({ type: 'join', room: 'gone-rc', token: tok, rejoin: true }));
+  assert.equal((await until(w3, m => m.type === 'error')).message, 'no such room'); assert.equal(server.rooms.has('GONERC'), false);
+  for (const w of [w2, o, w3]) w.close();
+}
 // Engine worker: the event loop stays responsive during a hard search, and the answer is legal
 {
   const { createEngineWorker } = await import('./engine.js');

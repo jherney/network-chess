@@ -288,6 +288,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
         }
         const token = typeof m.token === 'string' && m.token.length >= 8 && m.token.length <= 64 && m.token !== CPU ? m.token : randomUUID();
         if (!rooms.has(code)) {
+          if (m.rejoin) return err('no such room'); // a reconnecting client must not resurrect a deleted room
           if (rooms.size >= MAX_ROOMS) return err('too many rooms');
           const game = new Game(CLOCK_MINUTES.includes(m.minutes) ? m.minutes : 0, Date.now, CLOCK_INCREMENTS.includes(m.increment) ? m.increment : 0);
           if (Object.hasOwn(LEVELS, m.vs)) { // play the computer; m.play is the human's colour

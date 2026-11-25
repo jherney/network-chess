@@ -1,0 +1,1 @@
+{"s":"You are White. Waiting for opponent to connect — room QA1","chat":1,"color":"w","hist":0}
