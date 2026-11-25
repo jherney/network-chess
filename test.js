@@ -131,6 +131,39 @@ const cw = await client(); cw.send(JSON.stringify({ type: 'join', room: 'cpu4', 
 const asBlack = await until(cw, m => m.type === 'state' && m.history.length === 1); assert.equal(asBlack.you, 'b');
 ca.close(); cw.close();
 
+// spectators: read-only, same updates, listed in /rooms; unknown room and the cap are refused
+const rooms = async () => (await fetch(`http://localhost:${server.address().port}/rooms`)).json();
+const sp = await client(); sp.send(JSON.stringify({ type: 'join', room: 'nope', spectate: true }));
+assert.equal((await until(sp, m => m.type === 'error')).message, 'no such room');
+const wa = await client(), wb = await client();
+wa.send(JSON.stringify({ type: 'join', room: 'watch', minutes: 5, increment: 3 })); await until(wa, m => m.type === 'state');
+let listed = (await rooms()).find(r => r.room === 'WATCH');
+assert.deepEqual(listed, { room: 'WATCH', seats: 1, moves: 0, over: false, minutes: 5, increment: 3, vs: null, spectators: 0 });
+wb.send(JSON.stringify({ type: 'join', room: 'watch' })); await until(wb, m => m.type === 'state');
+sp.send(JSON.stringify({ type: 'join', room: 'watch', spectate: true }));
+const sj = await until(sp, m => m.type === 'joined'); assert.equal(sj.color, null);
+const s0 = await until(sp, m => m.type === 'state'); assert.equal(s0.you, null); assert.equal(s0.legal.length, 0); assert.equal(s0.opponent, true);
+wa.send(JSON.stringify({ type: 'move', from: 'e2', to: 'e4' }));
+assert.deepEqual((await until(sp, m => m.type === 'state' && m.history.length === 1)).history, ['e4']);
+sp.send(JSON.stringify({ type: 'move', from: 'e7', to: 'e5' }));
+assert.equal((await until(sp, m => m.type === 'error')).message, 'spectators cannot play');
+sp.send(JSON.stringify({ type: 'action', action: 'resign' }));
+assert.equal((await until(sp, m => m.type === 'error')).message, 'spectators cannot play');
+listed = (await rooms()).find(r => r.room === 'WATCH');
+assert.equal(listed.seats, 2); assert.equal(listed.moves, 1); assert.equal(listed.spectators, 1);
+sp.close(); await new Promise(r => setTimeout(r, 50));
+assert.equal((await rooms()).find(r => r.room === 'WATCH').spectators, 0);
+wa.close(); wb.close();
+const capped = createServer({ maxSpectators: 1 }); await new Promise(r => capped.listen(0, r));
+const cu = `ws://localhost:${capped.address().port}`;
+const open = () => new Promise(res => { const w = new WebSocket(cu); const q = []; w.on('message', d => q.push(JSON.parse(d))); w.on('open', () => res([w, q])); });
+const [p1, q1] = await open(); p1.send(JSON.stringify({ type: 'join', room: 'cap' }));
+const [s1] = await open(), [s2, q2] = await open();
+s1.send(JSON.stringify({ type: 'join', room: 'cap', spectate: true })); s2.send(JSON.stringify({ type: 'join', room: 'cap', spectate: true }));
+await new Promise(r => setTimeout(r, 100));
+assert.ok(q2.some(m => m.message === 'too many spectators'));
+for (const w of [p1, s1, s2]) w.close(); capped.close();
+
 // a timed room flags by itself on the server
 const ta = await client(), tb = await client();
 ta.send(JSON.stringify({ type: 'join', room: 'clk', minutes: 1 })); await until(ta, m => m.type === 'state');

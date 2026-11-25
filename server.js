@@ -149,13 +149,22 @@ export class Game {
     if (this.result) { this.time = this.remaining(); this.since = null; }
     return null;
   }
+  // One line for the lobby list: what a passer-by needs to decide whether to join or watch.
+  summary() {
+    return {
+      seats: (this.players.w ? 1 : 0) + (this.players.b ? 1 : 0), // 2 = full (the computer holds a seat)
+      moves: this.chess.history().length, over: !!this.result,
+      minutes: this.minutes, increment: this.increment, vs: this.computer?.level ?? null,
+    };
+  }
+  // color null is a spectator: the same state with no legal moves.
   view(color) {
     const c = this.chess;
-    const mine = !this.result && c.turn() === color;
+    const mine = color !== null && !this.result && c.turn() === color;
     return {
       type: 'state', you: color, fen: c.fen(), turn: c.turn(), check: c.inCheck(),
       history: c.history(), result: this.result, drawOffer: this.drawOffer,
-      claimable: this.claimable(), opponent: this.online[color === 'w' ? 'b' : 'w'],
+      claimable: this.claimable(), opponent: color === null ? this.online.w && this.online.b : this.online[color === 'w' ? 'b' : 'w'],
       rematch: [...this.rematchVotes], vs: this.computer?.level ?? null,
       clock: this.minutes ? { ...this.remaining(), running: this.since !== null && !this.result ? c.turn() : null } : null,
       legal: mine ? c.moves({ verbose: true }).map(m => ({ from: m.from, to: m.to, promotion: m.promotion })) : [],
@@ -163,9 +172,13 @@ export class Game {
   }
 }
 
-export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000 } = {}) {
+export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, maxSpectators = 20 } = {}) {
   const server = http.createServer((req, res) => {
     const url = req.url.split('?')[0];
+    if (url === '/rooms') { // the lobby's list: every room with its state
+      const list = [...rooms].map(([room, r]) => ({ room, ...r.game.summary(), spectators: r.spectators.size }));
+      return res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(list));
+    }
     const file = path.join(PUBLIC, url === '/' ? 'index.html' : path.basename(url));
     fs.readFile(file, (err, data) => {
       if (err) return res.writeHead(404).end('not found');
@@ -190,6 +203,8 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000 } 
       const s = room.sockets[c];
       if (s?.readyState === 1) s.send(JSON.stringify(room.game.view(c)));
     }
+    const watching = JSON.stringify(room.game.view(null));
+    for (const s of room.spectators) if (s.readyState === 1) s.send(watching);
   };
   // Drop connections that stopped answering pings (sleeping laptop, lost Wi-Fi).
   const heartbeat = setInterval(() => {
@@ -213,6 +228,14 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000 } 
         if (room) return err('already joined');
         const code = String(m.room || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
         if (!code) return err('enter a room code');
+        if (m.spectate) { // watch an existing room: read-only
+          const r = rooms.get(code);
+          if (!r) return err('no such room');
+          if (r.spectators.size >= maxSpectators) return err('too many spectators');
+          room = r; ws.color = null; r.spectators.add(ws);
+          ws.send(JSON.stringify({ type: 'joined', room: code, color: null }));
+          return ws.send(JSON.stringify(r.game.view(null)));
+        }
         const token = typeof m.token === 'string' && m.token.length <= 64 ? m.token : randomUUID();
         if (!rooms.has(code)) {
           const game = new Game(CLOCK_MINUTES.includes(m.minutes) ? m.minutes : 0, Date.now, CLOCK_INCREMENTS.includes(m.increment) ? m.increment : 0);
@@ -220,7 +243,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000 } 
             const human = m.play === 'w' || m.play === 'b' ? m.play : Math.random() < 0.5 ? 'w' : 'b';
             game.addComputer(human === 'w' ? 'b' : 'w', m.vs);
           }
-          rooms.set(code, { game, sockets: {} });
+          rooms.set(code, { game, sockets: {}, spectators: new Set() });
         }
         const r = rooms.get(code);
         const c = r.game.seat(token);
@@ -232,6 +255,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000 } 
         return push(r);
       }
       if (!room) return err('join a room first');
+      if (!ws.color) return err('spectators cannot play');
       let e = null;
       if (m.type === 'move') e = room.game.move(ws.color, m);
       else if (m.type === 'action') e = room.game.act(ws.color, m.action);
@@ -245,12 +269,16 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000 } 
       push(room);
     });
     ws.on('close', () => {
+      room?.spectators.delete(ws);
       if (!room || room.sockets[ws.color] !== ws) return;
       room.sockets[ws.color] = null;
       room.game.online[ws.color] = false;
       push(room);
       if (!room.sockets.w && !room.sockets.b) {
-        room.idle = setTimeout(() => { for (const [k, v] of rooms) if (v === room) rooms.delete(k); }, roomIdleMs);
+        room.idle = setTimeout(() => {
+          for (const [k, v] of rooms) if (v === room) rooms.delete(k);
+          for (const s of room.spectators) s.close();
+        }, roomIdleMs);
         room.idle.unref();
       }
     });
