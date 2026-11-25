@@ -31,11 +31,14 @@ function maxRepetition(chess) {
 }
 
 export const CLOCK_MINUTES = [0, 1, 3, 5, 10, 15]; // 0 = untimed
+export const CLOCK_INCREMENTS = [0, 2, 3, 5, 10]; // seconds added after each move
 
 export class Game {
-  // minutes: time per side (0 = untimed). The clock starts once White has moved; `now` is injectable for tests.
-  constructor(minutes = 0, now = Date.now) {
+  // minutes: time per side (0 = untimed); increment: seconds added after each move except White's first.
+  // The clock starts once White has moved; `now` is injectable for tests.
+  constructor(minutes = 0, now = Date.now, increment = 0) {
     this.minutes = minutes;
+    this.increment = increment;
     this.now = now;
     this.players = { w: null, b: null }; // reconnect tokens
     this.online = { w: false, b: false }; // socket currently connected
@@ -95,7 +98,10 @@ export class Game {
     if (this.result || this.chess.turn() !== color) return 'not your turn';
     const left = this.remaining()[color];
     try { this.chess.move({ from, to, promotion }); } catch { return 'illegal move'; }
-    if (this.minutes) { this.time[color] = left; this.since = this.now(); } // starts after White's first move
+    if (this.minutes) { // clock starts after White's first move, which earns no increment
+      this.time[color] = left + (this.since === null ? 0 : this.increment * 1000);
+      this.since = this.now();
+    }
     this.drawOffer = null;
     this.result = this.autoEnd();
     if (this.result) this.since = null;
@@ -178,7 +184,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000 } 
         const code = String(m.room || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
         if (!code) return err('enter a room code');
         const token = typeof m.token === 'string' && m.token.length <= 64 ? m.token : randomUUID();
-        if (!rooms.has(code)) rooms.set(code, { game: new Game(CLOCK_MINUTES.includes(m.minutes) ? m.minutes : 0), sockets: {} });
+        if (!rooms.has(code)) rooms.set(code, { game: new Game(CLOCK_MINUTES.includes(m.minutes) ? m.minutes : 0, Date.now, CLOCK_INCREMENTS.includes(m.increment) ? m.increment : 0), sockets: {} });
         const r = rooms.get(code);
         const c = r.game.seat(token);
         if (!c) return err('room is full');
