@@ -28,6 +28,7 @@ Developed and tested on Node 24.
 - **Open rooms and spectators**: the lobby lists every room with its time control, state and number of watchers. Join a room with a free seat, or Watch any room: spectators see the live board and clocks but cannot play (up to 20 per room). Rooms are not private, so anyone on the network can see and watch them.
 - Rematch with colours swapped, once both players agree.
 - Reconnecting: a seat is tied to a token kept in the browser, so reloading the page returns you to your seat. A newer connection for the same seat replaces the old one.
+- Last-move highlight, and each side's captured pieces shown beside its clock.
 - Keyboard and screen-reader friendly board (each square is a labelled button).
 
 Idle rooms are deleted after 10 minutes with nobody connected.

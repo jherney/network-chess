@@ -157,12 +157,22 @@ export class Game {
       minutes: this.minutes, increment: this.increment, vs: this.computer?.level ?? null,
     };
   }
+  // Last move's squares, and the piece types each colour has captured, in one pass over the game.
+  trail() {
+    const taken = { w: [], b: [] };
+    let last = null;
+    for (const m of this.chess.history({ verbose: true })) {
+      if (m.captured) taken[m.color].push(m.captured);
+      last = { from: m.from, to: m.to };
+    }
+    return { last, captured: taken };
+  }
   // color null is a spectator: the same state with no legal moves.
   view(color) {
     const c = this.chess;
     const mine = color !== null && !this.result && c.turn() === color;
     return {
-      type: 'state', you: color, fen: c.fen(), turn: c.turn(), check: c.inCheck(),
+      type: 'state', you: color, ...this.trail(), fen: c.fen(), turn: c.turn(), check: c.inCheck(),
       history: c.history(), result: this.result, drawOffer: this.drawOffer,
       claimable: this.claimable(), opponent: color === null ? this.online.w && this.online.b : this.online[color === 'w' ? 'b' : 'w'],
       rematch: [...this.rematchVotes], vs: this.computer?.level ?? null,
