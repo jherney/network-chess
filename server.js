@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Chess } from 'chess.js';
+import { chooseMove, LEVELS } from './engine.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const PORT = Number(process.env.PORT) || 3000;
@@ -33,6 +34,9 @@ function maxRepetition(chess) {
 export const CLOCK_MINUTES = [0, 1, 3, 5, 10, 15]; // 0 = untimed
 export const CLOCK_INCREMENTS = [0, 2, 3, 5, 10]; // seconds added after each move
 
+const CPU = 'computer'; // seat token held by the computer opponent
+const CPU_THINK_MS = 400; // pause so the computer's reply is visible
+
 export class Game {
   // minutes: time per side (0 = untimed); increment: seconds added after each move except White's first.
   // The clock starts once White has moved; `now` is injectable for tests.
@@ -42,6 +46,7 @@ export class Game {
     this.now = now;
     this.players = { w: null, b: null }; // reconnect tokens
     this.online = { w: false, b: false }; // socket currently connected
+    this.computer = null; // { color, level } when one seat is played by the engine
     this.reset();
   }
   reset() {
@@ -73,10 +78,27 @@ export class Game {
   rematch(color) {
     if (!this.result) return false;
     this.rematchVotes.add(color);
+    if (this.computer) this.rematchVotes.add(this.computer.color); // the computer always accepts
     if (this.rematchVotes.size < 2) return false;
     for (const k of ['players', 'online']) [this[k].w, this[k].b] = [this[k].b, this[k].w];
+    if (this.computer) this.computer.color = this.computer.color === 'w' ? 'b' : 'w';
     this.reset();
     return true;
+  }
+  // Give one seat to the computer at the given strength; the human takes the other.
+  addComputer(color, level) {
+    this.computer = { color, level };
+    this.players[color] = CPU;
+    this.online[color] = true;
+  }
+  computerToMove() {
+    return !!this.computer && !this.result && this.chess.turn() === this.computer.color;
+  }
+  // Play the computer's move if it is its turn; returns true when a move was made.
+  computerMove() {
+    if (!this.computerToMove()) return false;
+    const m = chooseMove(this.chess, this.computer.level);
+    return !!m && this.move(this.computer.color, m) === null;
   }
   seat(token) {
     for (const c of ['w', 'b']) if (this.players[c] === token) return c;
@@ -117,7 +139,10 @@ export class Game {
     else if (type === 'claim') {
       if (!this.claimable()) return 'no claimable draw';
       this.result = { winner: null, reason: 'draw claimed (repetition / 50-move rule)' };
-    } else if (type === 'offer') this.drawOffer = color;
+    } else if (type === 'offer') {
+      if (this.computer) return 'the computer declines a draw';
+      this.drawOffer = color;
+    }
     else if (type === 'accept' && this.drawOffer && this.drawOffer !== color) this.result = { winner: null, reason: 'draw agreed' };
     else if (type === 'decline') this.drawOffer = null;
     else return 'bad action';
@@ -131,7 +156,7 @@ export class Game {
       type: 'state', you: color, fen: c.fen(), turn: c.turn(), check: c.inCheck(),
       history: c.history(), result: this.result, drawOffer: this.drawOffer,
       claimable: this.claimable(), opponent: this.online[color === 'w' ? 'b' : 'w'],
-      rematch: [...this.rematchVotes],
+      rematch: [...this.rematchVotes], vs: this.computer?.level ?? null,
       clock: this.minutes ? { ...this.remaining(), running: this.since !== null && !this.result ? c.turn() : null } : null,
       legal: mine ? c.moves({ verbose: true }).map(m => ({ from: m.from, to: m.to, promotion: m.promotion })) : [],
     };
@@ -155,6 +180,11 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000 } 
     if (g.since !== null && !g.result) {
       room.flag = setTimeout(() => { if (g.expire()) push(room); }, g.remaining()[g.chess.turn()] + 5);
       room.flag.unref();
+    }
+    clearTimeout(room.cpu);
+    if (g.computerToMove()) {
+      room.cpu = setTimeout(() => { if (g.computerMove()) push(room); }, CPU_THINK_MS);
+      room.cpu.unref();
     }
     for (const c of ['w', 'b']) {
       const s = room.sockets[c];
@@ -184,7 +214,14 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000 } 
         const code = String(m.room || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
         if (!code) return err('enter a room code');
         const token = typeof m.token === 'string' && m.token.length <= 64 ? m.token : randomUUID();
-        if (!rooms.has(code)) rooms.set(code, { game: new Game(CLOCK_MINUTES.includes(m.minutes) ? m.minutes : 0, Date.now, CLOCK_INCREMENTS.includes(m.increment) ? m.increment : 0), sockets: {} });
+        if (!rooms.has(code)) {
+          const game = new Game(CLOCK_MINUTES.includes(m.minutes) ? m.minutes : 0, Date.now, CLOCK_INCREMENTS.includes(m.increment) ? m.increment : 0);
+          if (Object.hasOwn(LEVELS, m.vs)) { // play the computer; m.play is the human's colour
+            const human = m.play === 'w' || m.play === 'b' ? m.play : Math.random() < 0.5 ? 'w' : 'b';
+            game.addComputer(human === 'w' ? 'b' : 'w', m.vs);
+          }
+          rooms.set(code, { game, sockets: {} });
+        }
         const r = rooms.get(code);
         const c = r.game.seat(token);
         if (!c) return err('room is full');
