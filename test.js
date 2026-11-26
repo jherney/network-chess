@@ -703,5 +703,20 @@ for (const [name, script, first] of [['RETRY', [null, null, { from: 'e2', to: 'e
   assert.equal(hr().cpuFails, 0, 'a rematch resets the failure count');
   hx.close(); sx.close();
 }
+
+// Timeout draw rule (FIDE 6.9): a win only if the side with time left could mate
+{
+  let tm = 0;
+  const flagged = fen => { const f = new Game(1, () => tm); f.chess.load(fen); tm = 0; f.since = 0; tm = 61000; f.expire(); return f.result; }; // the side to move runs out
+  assert.equal(flagged('4k3/8/8/8/8/8/8/4K1N1 b - - 0 1').winner, null, 'K+N vs K: draw');
+  assert.equal(flagged('4k3/8/8/8/8/8/8/4K1B1 b - - 0 1').winner, null, 'K+B vs K: draw');
+  assert.equal(flagged('4k3/8/8/8/8/8/8/4K3 b - - 0 1').winner, null, 'bare king wins nothing');
+  assert.equal(flagged('4k3/8/8/8/8/8/8/4K1N1 b - - 0 1').reason, 'timeout vs insufficient material');
+  assert.equal(flagged('4k3/p7/8/8/8/8/8/4K1N1 b - - 0 1').winner, 'w', 'K+N vs K+P: the pawn could help');
+  assert.equal(flagged('4k3/8/8/8/8/8/8/4K1NN b - - 0 1').winner, 'w', 'K+N+N can mate with help');
+  assert.equal(flagged('4k3/8/8/8/8/8/8/4K2R b - - 0 1').winner, 'w', 'K+R can mate');
+  assert.equal(flagged('4k3/8/8/8/8/8/P7/4K3 b - - 0 1').winner, 'w', 'a pawn can promote');
+  assert.equal(flagged('4k1n1/8/8/8/8/8/8/4K3 w - - 0 1').winner, null, 'Black K+N vs bare White K, White flags: draw');
+}
 console.log('all tests passed');
 for (const w of [c]) w.close(); server.close(); process.exit(0);
