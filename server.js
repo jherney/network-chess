@@ -159,9 +159,13 @@ export class Game {
     if (this.result) this.since = null;
     return null;
   }
-  // Draw may be claimed on threefold repetition (FIDE 9.2) or 50 moves per side (9.3).
-  claimable() {
+  // The position allows a claim: threefold repetition (FIDE 9.2) or 50 moves per side (9.3).
+  drawClaimable() {
     return !this.result && (maxRepetition(this.chess) >= 3 || halfmoves(this.chess) >= 100);
+  }
+  // Only the player on move may claim (a simplification of FIDE 9.2/9.3, which also allow a claim with the claiming move).
+  claimable(color) {
+    return color === this.chess.turn() && this.drawClaimable();
   }
   // Plies a takeback by `color` would undo (1 if they just moved, 2 if the opponent replied), or an error text.
   takebackPlies(color) {
@@ -194,7 +198,8 @@ export class Game {
     if (this.result) return 'game over';
     if (type === 'resign') this.result = { winner: color === 'w' ? 'b' : 'w', reason: 'resignation' };
     else if (type === 'claim') {
-      if (!this.claimable()) return 'no claimable draw';
+      if (!this.drawClaimable()) return 'no claimable draw';
+      if (color !== this.chess.turn()) return 'you can claim a draw only on your move';
       this.result = { winner: null, reason: 'draw claimed (repetition / 50-move rule)' };
     } else if (type === 'offer') {
       if (this.computer) return 'the computer declines a draw';
@@ -281,7 +286,7 @@ export class Game {
     return {
       type: 'state', you: color, names: { ...this.names }, ...this.trail(), fen: c.fen(), turn: c.turn(), check: c.inCheck(),
       history: c.history(), result: this.result, drawOffer: this.drawOffer,
-      claimable: this.claimable(), opponent: color === null ? this.online.w && this.online.b : this.online[color === 'w' ? 'b' : 'w'],
+      claimable: this.claimable(color), opponent: color === null ? this.online.w && this.online.b : this.online[color === 'w' ? 'b' : 'w'],
       takeback: { pending: this.result ? null : this.takeback, left: { w: 3 - this.tbDeclined.w, b: 3 - this.tbDeclined.b }, can: !this.result && !this.takeback && color !== null && this.tbDeclined[color] < 3 && typeof this.takebackPlies(color) === 'number' },
       rematch: [...this.rematchVotes], vs: this.computer?.level ?? null,
       clock: this.minutes ? { ...this.remaining(), running: this.since !== null && !this.result ? c.turn() : null } : null,
