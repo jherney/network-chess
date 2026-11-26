@@ -236,7 +236,11 @@ function connect(code, spectate, rejoin) {
       } else if (!st) { const e = $('lobby-err'); e.textContent = m.message; e.hidden = false; sock.onclose = null; sock.close(); listRooms(); if (rejoin) toLobby(); } else setStatus(m.message);
     }
   };
-  sock.onclose = () => { if (sock !== ws || !target || stopped) return; if (st || rejoin) scheduleRetry(); };
+  sock.onclose = e => {
+    if (sock !== ws || !target || stopped) return;
+    if (e.code === 4000) { stopped = true; clearTimeout(retryTimer); setStatus('This seat was opened in another tab or window. Reconnecting has stopped here.'); reconnectUI(true); return; }
+    if (st || rejoin) scheduleRetry();
+  };
 }
 window.addEventListener('online', retryNow);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) retryNow(); });

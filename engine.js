@@ -71,10 +71,21 @@ function rootSearch(chess, moves, depth, deadline) {
   return bestMoves;
 }
 
+// A board holding the game's moves, so repetitions and the 50-move count are visible to the search.
+// Falls back to the bare position when the moves do not lead to it (a game set up from a FEN).
+export function withHistory(fen, history = []) {
+  try {
+    const c = new Chess();
+    for (const san of history) c.move(san);
+    if (c.fen() === fen) return c;
+  } catch { /* history does not fit: use the position alone */ }
+  return new Chess(fen);
+}
+
 // Pick a move for the side to move. `random` is injectable for tests. Returns null when there is none.
 // The search runs on a copy, so the caller's game is never touched.
 export function chooseMove(game, level = 'medium', random = Math.random) {
-  const chess = new Chess(game.fen());
+  const chess = withHistory(game.fen(), game.history());
   const moves = ordered(chess);
   if (!moves.length) return null;
   const deadline = Date.now() + (TIME_MS[level] ?? Infinity);
@@ -92,30 +103,46 @@ function pick(list, random) {
 }
 
 // Async variant for the server: one reusable worker thread. Returns { choose, close }.
-// choose() resolves to null when the worker fails or a search overruns REQUEST_TIMEOUT_MS; the caller retries.
+// Requests run one at a time, so REQUEST_TIMEOUT_MS counts from when a search starts, not from when it was queued.
+// choose() resolves to null when the worker fails or that search overruns; only the overrunning request fails, queued ones carry on.
 const REQUEST_TIMEOUT_MS = 5000;
 export function createEngineWorker() {
-  let worker = null, nextId = 0;
-  const pending = new Map();
-  const failAll = () => { for (const r of pending.values()) r(null); pending.clear(); };
+  let worker = null, nextId = 0, current = null;
+  const queue = [];
+  const finish = move => { // settle the running request, then start the next one
+    if (!current) return;
+    clearTimeout(current.timer);
+    const { resolve } = current;
+    current = null;
+    resolve(move);
+    next();
+  };
   const start = () => {
     const w = worker = new Worker(new URL('./engine-worker.js', import.meta.url));
     w.unref();
-    w.on('message', ({ id, move }) => { pending.get(id)?.(move); pending.delete(id); });
-    // Only the current worker's failure counts: a late event from a replaced one must not strand the new one's requests.
-    const dead = () => { if (w !== worker) return; worker = null; failAll(); };
+    w.on('message', ({ id, move }) => { if (w === worker && current?.id === id) finish(move); });
+    // Only the current worker's failure counts: a late event from a replaced one must not strand the new one's request.
+    const dead = () => { if (w !== worker) return; worker = null; finish(null); };
     w.on('error', dead);
     w.on('exit', dead);
     return w;
   };
+  function next() {
+    if (current || !queue.length) return;
+    const { resolve, fen, level, history } = queue.shift(), id = nextId++, w = worker ?? start();
+    const timer = setTimeout(() => { const old = worker; worker = null; old?.terminate(); finish(null); }, REQUEST_TIMEOUT_MS);
+    timer.unref();
+    current = { id, resolve, timer };
+    w.postMessage({ id, fen, level, history });
+  }
   return {
-    choose: (fen, level) => new Promise(resolve => {
-      const id = nextId++, w = worker ?? start();
-      const timer = setTimeout(() => { if (pending.has(id) && w === worker) { worker = null; failAll(); w.terminate(); } }, REQUEST_TIMEOUT_MS);
-      timer.unref();
-      pending.set(id, move => { clearTimeout(timer); resolve(move); });
-      w.postMessage({ id, fen, level });
-    }),
-    close() { const w = worker; worker = null; failAll(); w?.terminate(); },
+    choose: (fen, level, history = []) => new Promise(resolve => { queue.push({ resolve, fen, level, history }); next(); }),
+    close() {
+      const w = worker;
+      worker = null;
+      for (const r of queue.splice(0)) r.resolve(null);
+      w?.terminate();
+      finish(null);
+    },
   };
 }

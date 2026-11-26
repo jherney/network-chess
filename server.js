@@ -67,7 +67,7 @@ export class Game {
     this.result = null; // { winner: 'w'|'b'|null, reason }
     this.drawOffer = null;
     this.takeback = null; // colour of the player asking to take back their last move
-    this.tbDeclined = { w: 0, b: 0 }; // requests declined this game, per requester
+    this.tbDeclined = { w: 0, b: 0 }; // requests declined this game, per requester (against the computer: takebacks used)
     this.snaps = []; // clock values (ms) before each ply, so a takeback restores them exactly
     this.rematchVotes = new Set();
     this.time = { w: this.minutes * 60_000, b: this.minutes * 60_000 }; // ms left, as of `since`
@@ -182,10 +182,10 @@ export class Game {
     }
     else if (type === 'takeback') {
       if (this.takeback) return 'a takeback is already requested';
-      if (this.tbDeclined[color] >= 3) return 'takeback limit reached (3 declined)';
+      if (this.tbDeclined[color] >= 3) return this.computer ? 'takeback limit reached (3 used)' : 'takeback limit reached (3 declined)';
       const n = this.takebackPlies(color);
       if (typeof n === 'string') return n;
-      if (this.computer) this.undo(n); // the computer never refuses
+      if (this.computer) { this.tbDeclined[color]++; this.undo(n); } // the computer never refuses, but each use counts toward the cap
       else this.takeback = color;
     }
     else if (type === 'tbaccept' || type === 'tbdecline') {
@@ -302,7 +302,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
     if (room.thinking || !g.computerToMove()) return;
     const fen = g.chess.fen(), color = g.computer.color;
     room.thinking = true;
-    engine.choose(fen, g.computer.level).catch(() => null).then(move => { // a crashed worker counts as a failed search, like a null move
+    engine.choose(fen, g.computer.level, g.chess.history()).catch(() => null).then(move => { // a crashed worker counts as a failed search, like a null move
       room.thinking = false;
       if (![...rooms.values()].includes(room)) return;
       if (g.chess.fen() !== fen || !g.computerToMove()) return push(room); // stale: push reschedules if the computer is still to move
@@ -319,12 +319,11 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
     clearTimeout(room.flag);
     const g = room.game;
     if (g.since !== null && !g.result) {
-      room.flag = setTimeout(() => { if (g.expire()) push(room); }, g.remaining()[g.chess.turn()] + 5);
+      room.flag = setTimeout(() => { g.expire(); push(room); }, g.remaining()[g.chess.turn()] + 5); // push re-arms the timer if the flag has not fallen yet
       room.flag.unref();
     }
-    clearTimeout(room.cpu);
-    if (g.computerToMove()) {
-      room.cpu = setTimeout(() => think(room), CPU_THINK_MS);
+    if (g.computerToMove() && !room.cpu) { // one pending think at a time: a player's message must not postpone it
+      room.cpu = setTimeout(() => { room.cpu = null; think(room); }, CPU_THINK_MS);
       room.cpu.unref();
     }
     for (const c of ['w', 'b']) {
@@ -387,7 +386,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
         if (!c) return err('room is full');
         clearTimeout(r.idle);
         const old = r.sockets[c]; // same seat opened elsewhere: the newer connection wins, the old one stops at once
-        if (old) { old.replaced = true; old.terminate(); }
+        if (old) { old.replaced = true; old.close(4000, 'replaced'); } // code 4000 tells that tab not to reconnect
         room = r; ws.color = c; r.sockets[c] = ws; r.game.online[c] = true; r.game.setName(c, m.name);
         ws.send(JSON.stringify({ type: 'joined', room: code, token, color: c }));
         if (r.chat.length) ws.send(JSON.stringify({ type: 'chatlog', log: r.chat }));
