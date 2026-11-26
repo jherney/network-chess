@@ -31,6 +31,17 @@ function maxRepetition(chess) {
   return max;
 }
 
+// FIDE 6.9: a timeout is a draw when the side with time left could not checkmate by any series of legal moves.
+// That is a bare king, or a lone minor piece against a bare king. Anything else can mate if the opponent helps
+// (two knights, or one minor piece while the opponent still has a piece to get in the way). Same-colour bishops are not told apart.
+function canMate(chess, color) {
+  const mine = [], theirs = [];
+  for (const p of chess.board().flat()) if (p && p.type !== 'k') (p.color === color ? mine : theirs).push(p.type);
+  if (!mine.length) return false;
+  if (mine.length === 1 && (mine[0] === 'n' || mine[0] === 'b')) return theirs.length > 0;
+  return true;
+}
+
 const MAX_ROOMS = 200, MAX_CONNS_PER_IP = 30, MAX_BUFFERED = 1 << 20; // abuse limits: rooms, sockets per address, unsent bytes before a slow client is dropped
 const REPLAY_GAP_MS = 500; // minimum gap between one socket's replay requests
 const PGN_GAP_MS = 500; // minimum gap between one socket's PGN requests
@@ -86,8 +97,7 @@ export class Game {
     if (this.remaining()[loser] > 0) return false;
     this.time[loser] = 0; this.since = null;
     const winner = loser === 'w' ? 'b' : 'w';
-    const bare = !this.chess.board().flat().some(p => p && p.color === winner && p.type !== 'k');
-    this.result = bare ? { winner: null, reason: 'timeout vs insufficient material' } : { winner, reason: 'timeout' };
+    this.result = !canMate(this.chess, winner) ? { winner: null, reason: 'timeout vs insufficient material' } : { winner, reason: 'timeout' };
     return true;
   }
   // Rematch needs both players; colours swap. Returns true when the board was reset.
