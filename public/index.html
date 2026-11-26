@@ -78,6 +78,9 @@
   dialog button { font-size:2rem; }
   #promo button { min-width:56px; min-height:56px; }
   #resign-dlg p { margin:0 0 12px; font-weight:600; } #resign-dlg .row { display:flex; gap:8px; } #resign-dlg button { min-height:44px; }
+  #record { margin-top:12px; display:flex; flex-wrap:wrap; gap:8px; } #record[hidden] { display:none; }
+  #record button { min-height:44px; } #pgn-status { flex:1 0 100%; margin:0; min-height:1.3em; font-size:.9rem; }
+  #pgn-text { flex:1 0 100%; width:100%; max-width:100%; font:.8rem monospace; background:#1d1b19; color:var(--fg); border:1px solid #555; border-radius:6px; padding:8px; }
   #moves { list-style:none; padding:0; margin:4px 0 0; display:flex; flex-wrap:wrap; gap:0 .6em; } #moves li { display:inline; }
   @media (max-width:480px) {
     body { padding:8px; padding-left:max(8px,env(safe-area-inset-left)); padding-right:max(8px,env(safe-area-inset-right)); padding-bottom:max(8px,env(safe-area-inset-bottom)); padding-top:max(8px,env(safe-area-inset-top)); }
@@ -116,6 +119,11 @@
     <div id="chat"><div id="chat-log" role="log" aria-label="Chat"></div><form id="chat-form"><input id="chat-text" maxlength="200" placeholder="Say something" aria-label="Chat message" autocomplete="off"><button>Send</button></form></div>
     <div id="count" aria-live="off"></div>
     <ol id="moves" aria-label="Moves" aria-live="off"></ol>
+    <div id="record" role="group" aria-label="Game record" hidden>
+      <button id="pgn-copy" type="button">Copy PGN</button><button id="pgn-dl" type="button">Download PGN</button>
+      <p id="pgn-status" role="status" aria-live="polite"></p>
+      <textarea id="pgn-text" readonly rows="8" aria-label="PGN text, select to copy" hidden></textarea>
+    </div>
   </div>
   <dialog id="promo" aria-label="Promote pawn to"><button data-p="q" aria-label="Queen" autofocus>♛</button><button data-p="r" aria-label="Rook">♜</button><button data-p="b" aria-label="Bishop">♝</button><button data-p="n" aria-label="Knight">♞</button></dialog>
   <dialog id="resign-dlg" aria-labelledby="resign-q"><p id="resign-q">Resign this game?</p><div class="row"><button id="keep" type="button" autofocus>Keep playing</button><button id="resign-ok" type="button">Resign</button></div></dialog>
@@ -207,6 +215,7 @@ function connect(code, spectate, rejoin) {
       else if (!st && !m.opponent && m.history.length && !m.result) oppGone = true; // rejoined while the other seat is away
       st = m; clockAt = Date.now(); color = m.you; render();
     }
+    else if (m.type === 'pgn' && typeof m.text === 'string') { const f = pgnWant; pgnWant = null; if (f) f(m.text); }
     else if (m.type === 'chatlog') { $('chat-log').textContent = ''; m.log.forEach(addChat); }
     else if (m.type === 'chat') { addChat(m); if (m.from !== mine()) sound('', false, true); }
     else if (m.type === 'error') {
@@ -254,6 +263,37 @@ async function listRooms() {
 }
 listRooms(); setInterval(listRooms, 3000);
 
+// Game record: the server builds the PGN; the page copies it or saves it as a file. Nothing from it is rendered as HTML.
+let pgnWant = null, pgnTimer = null;
+const pgnSay = t => { $('pgn-status').textContent = t; };
+function pgnAsk(fn) {
+  $('pgn-text').hidden = true; pgnWant = fn; clearTimeout(pgnTimer);
+  if (ws?.readyState !== 1) { pgnWant = null; return pgnSay('Not connected'); }
+  send({ type:'pgn' });
+  pgnTimer = setTimeout(() => { if (pgnWant) { pgnWant = null; pgnSay('No reply from the server, try again'); } }, 4000);
+}
+function copyText(t) {
+  if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(t).then(() => true, () => false);
+  try {
+    const ta = document.createElement('textarea'); ta.value = t; ta.readOnly = true; ta.setAttribute('aria-hidden', 'true');
+    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.append(ta); ta.select();
+    const ok = document.execCommand('copy'); ta.remove(); return Promise.resolve(!!ok);
+  } catch { return Promise.resolve(false); }
+}
+$('pgn-copy').onclick = () => pgnAsk(async text => {
+  let ok = await copyText(text);
+  if (!ok) { try { const ta = document.createElement('textarea'); ta.value = text; ta.readOnly = true; ta.style.cssText = 'position:fixed;opacity:0'; document.body.append(ta); ta.select(); ok = document.execCommand('copy'); ta.remove(); } catch { ok = false; } }
+  if (ok) return pgnSay('PGN copied');
+  const box = $('pgn-text'); box.value = text; box.hidden = false; box.focus(); box.select();
+  pgnSay('Could not copy: select the text below');
+});
+$('pgn-dl').onclick = () => pgnAsk(text => {
+  try {
+    const a = document.createElement('a'), url = URL.createObjectURL(new Blob([text], { type:'application/x-chess-pgn' }));
+    a.href = url; a.download = `network-chess-${new Date().toISOString().slice(0, 10)}.pgn`; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000); pgnSay('PGN downloaded');
+  } catch { const box = $('pgn-text'); box.value = text; box.hidden = false; pgnSay('Could not download: select the text below'); }
+});
 const send = o => ws?.readyState === 1 && ws.send(JSON.stringify(o));
 $('offer').onclick = () => send({ type:'action', action:'offer' });
 $('accept').onclick = () => send({ type:'action', action:'accept' });
@@ -381,7 +421,7 @@ function render() {
   $('count').textContent = n ? `Move ${Math.ceil(n / 2)} · ${n} ${n === 1 ? 'half-move' : 'half-moves'}` : 'No moves yet';
   const lis = [];
   for (let i = 0; i < st.history.length; i += 2) { const li = document.createElement('li'); li.textContent = `${i / 2 + 1}. ${st.history[i]}${st.history[i + 1] ? ' ' + st.history[i + 1] : ''}`; lis.push(li); }
-  $('moves').replaceChildren(...lis);
+  $('moves').replaceChildren(...lis); $('record').hidden = !n;
 }
 
 $('board').addEventListener('keydown', e => {

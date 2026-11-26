@@ -50,6 +50,7 @@ The challenge is the other person, or the computer at the strength you pick. The
 - [x] Move counter: the full-move number and half-moves played, shown above the move list *(guessed)*
 - [x] Move sounds: a short synthesized tone for a move, capture, check, castling and the end of a game, with a Sound on/off button (remembered in the browser) *(guessed)*
 - [x] Last-move highlight and captured pieces: both squares of the last move are tinted, and each side's captures are shown beside its clock, most valuable first *(guessed)*
+- [x] PGN export: a "Game record" group with Copy PGN and Download PGN for players and spectators once a move exists; the server builds the PGN (seven tag roster, TimeControl, Termination), unnamed seats are "?", and Copy works over plain http *(guessed)*
 
 ## Your systems
 -
@@ -63,7 +64,7 @@ The challenge is the other person, or the computer at the strength you pick. The
 ## Out of scope
 - Accounts, ratings, matchmaking or play over the internet: it is for a trusted local network
 - Hints and move analysis
-- Saved or replayable games, PGN export
+- Saved or replayable games, and PGN import (export is allowed)
 - Persistence: games live in server memory and end when the server restarts
 - Pieces drawn as art: Unicode glyphs only
 
