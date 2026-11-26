@@ -139,7 +139,7 @@ export class Game {
     if (c.isStalemate()) return { winner: null, reason: 'stalemate' };
     if (c.isInsufficientMaterial()) return { winner: null, reason: 'insufficient material' };
     if (halfmoves(c) >= 150) return { winner: null, reason: '75-move rule' };
-    if (maxRepetition(c) >= 5) return { winner: null, reason: 'fivefold repetition' };
+    if (this.repetition() >= 5) return { winner: null, reason: 'fivefold repetition' };
     return null;
   }
   move(color, { from, to, promotion }) {
@@ -159,9 +159,16 @@ export class Game {
     if (this.result) this.since = null;
     return null;
   }
+  // maxRepetition of the current game, replayed once per position: view() runs for every seat on every push.
+  // Keyed by the move list itself, so a move, a takeback or a board loaded by a test can never serve a stale count.
+  repetition() {
+    const key = this.chess.history().join(' ');
+    if (this._rep?.key !== key) this._rep = { key, max: maxRepetition(this.chess) };
+    return this._rep.max;
+  }
   // The position allows a claim: threefold repetition (FIDE 9.2) or 50 moves per side (9.3).
   drawClaimable() {
-    return !this.result && (maxRepetition(this.chess) >= 3 || halfmoves(this.chess) >= 100);
+    return !this.result && (this.repetition() >= 3 || halfmoves(this.chess) >= 100);
   }
   // Only the player on move may claim (a simplification of FIDE 9.2/9.3, which also allow a claim with the claiming move).
   claimable(color) {
