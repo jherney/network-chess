@@ -161,12 +161,22 @@ export class Game {
     if (h.length < n || h[h.length - n].color !== color || this.snaps.length !== h.length) return 'you have no move to take back';
     return n;
   }
-  // Undo n plies; the clock goes back to what it showed before the first undone ply and restarts for that side.
-  undo(n) {
-    for (let i = 0; i < n; i++) this.chess.undo();
-    const snap = this.snaps[this.snaps.length - n];
-    this.snaps.length -= n;
-    if (this.minutes) { this.time = { w: snap.w, b: snap.b }; this.since = snap.running ? this.now() : null; }
+  // Undo n plies. Default: the clock goes back to what it showed before the first undone ply and restarts for that side.
+  // keepClock (takebacks against the computer): the board goes back, the clocks do not. Time already used stays spent,
+  // and the increment an undone move earned is taken back, since replaying the move earns it again.
+  undo(n, keepClock = false) {
+    const spent = this.remaining(); // read before the undo: remaining() depends on chess.turn()
+    const movers = [];
+    for (let i = 0; i < n; i++) movers.push(this.chess.undo().color); // newest first
+    const snaps = this.snaps.splice(-n); // oldest first
+    if (this.minutes) {
+      this.since = snaps[0].running ? this.now() : null;
+      if (!keepClock) this.time = { w: snaps[0].w, b: snaps[0].b };
+      else {
+        this.time = spent;
+        movers.forEach((c, i) => { if (snaps[n - 1 - i].running) this.time[c] = Math.max(0, this.time[c] - this.increment * 1000); });
+      }
+    }
     this.drawOffer = null; this.takeback = null;
   }
   act(color, type) {
@@ -185,7 +195,7 @@ export class Game {
       if (this.tbDeclined[color] >= 3) return this.computer ? 'takeback limit reached (3 used)' : 'takeback limit reached (3 declined)';
       const n = this.takebackPlies(color);
       if (typeof n === 'string') return n;
-      if (this.computer) { this.tbDeclined[color]++; this.undo(n); } // the computer never refuses, but each use counts toward the cap
+      if (this.computer) { this.tbDeclined[color]++; this.undo(n, true); } // the computer never refuses; each use counts toward the cap and the clock is not refunded
       else this.takeback = color;
     }
     else if (type === 'tbaccept' || type === 'tbdecline') {

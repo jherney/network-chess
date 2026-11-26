@@ -148,6 +148,18 @@ for (const level of ['easy', 'medium', 'hard']) {
   g = new Game(); g.addComputer('w', 'easy'); mv(g, 'e2', 'e4'); mv(g, 'e7', 'e5');
   assert.equal(g.act('b', 'takeback'), null); assert.deepEqual(g.chess.history(), ['e4']); // White (computer) is to move: one ply
   assert.equal(g.act('b', 'takeback'), 'you have no move to take back');
+  // takeback against the computer does not refund the clock; the increment is not farmed
+  g = new Game(1, now, 2); g.addComputer('b', 'easy'); g.players.w = 'h';
+  t = 0; mv(g, 'e2', 'e4'); t = 1000; mv(g, 'e7', 'e5'); // b: 60000 - 1000 + 2000 = 61000
+  t = 31000; mv(g, 'g1', 'f3'); // w: 60000 - 30000 + 2000 = 32000
+  t = 32000; mv(g, 'b8', 'c6'); // b: 61000 - 1000 + 2000 = 62000
+  t = 33000; assert.equal(g.act('w', 'takeback'), null); assert.deepEqual(g.chess.history(), ['e4', 'e5']);
+  assert.deepEqual(g.remaining(), { w: 29000, b: 60000 }); // (32000 - 1000 running) - 2000 increment; 62000 - 2000
+  t = 34000; mv(g, 'g1', 'f3'); assert.equal(g.time.w, 30000); // 29000 - 1000 + 2000: the replay earns the increment once
+  // one ply while the computer is still thinking: White's first move undone, the clock stops, Black stays charged
+  g = new Game(1, now, 2); g.addComputer('b', 'easy'); g.players.w = 'h';
+  t = 0; mv(g, 'e2', 'e4'); t = 10000; assert.equal(g.act('w', 'takeback'), null);
+  assert.equal(g.since, null); assert.deepEqual(g.remaining(), { w: 60000, b: 50000 });
 }
 const mate = new Chess('6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1'); // Ra8#
 for (const level of ['medium', 'hard']) assert.equal(chooseMove(mate, level).to, 'a8');
@@ -614,6 +626,61 @@ for (const [name, script, first] of [['RETRY', [null, null, { from: 'e2', to: 'e
   for (const san of loop) rc.move(san);
   assert.ok(withHistory(rc.fen(), loop).isThreefoldRepetition());
   assert.ok(!withHistory(rc.fen(), []).isThreefoldRepetition());
+}
+
+// Timed computer games: the computer flags, a stalled engine loses on time, a reload mid-think keeps the single search
+{
+  const waitFor = async (cond, ms) => { for (const end = Date.now() + ms; Date.now() < end && !cond();) await new Promise(r => setTimeout(r, 10)); return cond(); };
+  // (a) unit: the computer flags; its late move is refused and the result stands
+  let tt = 0; const fake = () => tt;
+  const fg = new Game(1, fake); fg.addComputer('b', 'easy'); fg.players.w = 'h';
+  assert.equal(fg.move('w', { from: 'e2', to: 'e4' }), null);
+  tt = 61000; assert.equal(fg.computerToMove(), true); assert.equal(fg.computerMove(), false);
+  assert.deepEqual(fg.result, { winner: 'w', reason: 'timeout' }); assert.equal(fg.chess.history().length, 1);
+  assert.equal(fg.computerToMove(), false);
+
+  // (b) server: the engine never answers; the human wins when the computer's clock runs out
+  const hung = { choose: () => new Promise(() => {}), close() {} };
+  const sh = createServer({ engine: hung }); await new Promise(r => sh.listen(0, r));
+  const hw = new WebSocket(`ws://localhost:${sh.address().port}`); await new Promise(r => hw.on('open', r));
+  const msgs = []; hw.on('message', d => msgs.push(JSON.parse(d)));
+  hw.send(JSON.stringify({ type: 'join', room: 'stall', vs: 'hard', play: 'w', minutes: 1 }));
+  assert.ok(await waitFor(() => sh.rooms.get('STALL'), 2000));
+  const sr = sh.rooms.get('STALL'); let st = 0; sr.game.now = () => st; // swap in a fake clock before the first move
+  hw.send(JSON.stringify({ type: 'move', from: 'e2', to: 'e4' }));
+  assert.ok(await waitFor(() => sr.thinking, 3000), 'search started and never returns');
+  st = 61000; hw.send(JSON.stringify({ type: 'action', action: 'decline' })); // any player message runs expire()
+  assert.ok(await waitFor(() => sr.game.result, 2000));
+  assert.deepEqual(sr.game.result, { winner: 'w', reason: 'timeout' });
+  assert.ok(await waitFor(() => msgs.some(m => m.type === 'state' && m.result?.reason === 'timeout'), 2000), 'the human is told');
+  assert.equal(sr.game.chess.history().length, 1);
+  hw.close(); sh.close();
+
+  // (c) server: reload mid-think (same token, rejoin): one search, one move, the seat is kept
+  let calls = 0, release;
+  const gated = { choose: () => { calls++; return new Promise(r => { release = () => r({ from: 'e7', to: 'e5' }); }); }, close() {} };
+  const sg = createServer({ engine: gated }); await new Promise(r => sg.listen(0, r));
+  const gurl = `ws://localhost:${sg.address().port}`, tok = 'reload-token-1234';
+  const open = () => new Promise(r => { const w = new WebSocket(gurl); w.msgs = []; w.on('message', d => w.msgs.push(JSON.parse(d))); w.on('open', () => r(w)); });
+  const w1 = await open();
+  w1.send(JSON.stringify({ type: 'join', room: 'reload', vs: 'hard', play: 'w', token: tok, minutes: 1 }));
+  assert.ok(await waitFor(() => w1.msgs.some(m => m.type === 'joined'), 2000));
+  w1.send(JSON.stringify({ type: 'move', from: 'e2', to: 'e4' }));
+  const gr = sg.rooms.get('RELOAD');
+  assert.ok(await waitFor(() => gr.thinking && calls === 1, 3000), 'search in flight');
+  w1.close(); // reload: the tab goes away mid-think
+  const w2 = await open();
+  w2.send(JSON.stringify({ type: 'join', room: 'reload', token: tok, rejoin: true }));
+  assert.ok(await waitFor(() => w2.msgs.some(m => m.type === 'joined'), 2000));
+  const joined = w2.msgs.find(m => m.type === 'joined');
+  assert.equal(joined.color, 'w'); assert.equal(joined.token, tok);
+  assert.equal(w2.msgs.findLast(m => m.type === 'state').history.length, 1);
+  await new Promise(r => setTimeout(r, 600)); // longer than CPU_THINK_MS: a rejoin must not start a second search
+  assert.equal(calls, 1, 'rejoin does not start another search');
+  release();
+  assert.ok(await waitFor(() => w2.msgs.some(m => m.type === 'state' && m.history.length === 2), 2000), 'the reply reaches the new socket');
+  assert.equal(gr.game.chess.history().join(), 'e4,e5'); assert.equal(gr.thinking, false); assert.equal(calls, 1);
+  w2.close(); sg.close();
 }
 console.log('all tests passed');
 for (const w of [c]) w.close(); server.close(); process.exit(0);
