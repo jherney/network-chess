@@ -32,6 +32,7 @@ function maxRepetition(chess) {
 }
 
 const MAX_ROOMS = 200, MAX_CONNS_PER_IP = 30, MAX_BUFFERED = 1 << 20; // abuse limits: rooms, sockets per address, unsent bytes before a slow client is dropped
+const REPLAY_GAP_MS = 500; // minimum gap between one socket's replay requests
 const PGN_GAP_MS = 500; // minimum gap between one socket's PGN requests
 const CHAT_MAX = 200, CHAT_KEEP = 50, CHAT_GAP_MS = 250; // chat: characters per line, lines kept per room, minimum gap between one socket's lines
 export const CLOCK_MINUTES = [0, 1, 3, 5, 10, 15]; // 0 = untimed
@@ -224,6 +225,17 @@ export class Game {
     }
     return { last, captured: taken };
   }
+  // Every position of the game, ply 0 (start) to n, from a fresh board so the live one is never touched.
+  positions() {
+    const c = new Chess(), taken = { w: [], b: [] };
+    const out = [{ fen: c.fen(), san: null, from: null, to: null, captured: { w: [], b: [] }, check: c.inCheck() }];
+    for (const m of this.chess.history({ verbose: true })) {
+      c.move(m.san);
+      if (m.captured) taken[m.color].push(m.captured);
+      out.push({ fen: c.fen(), san: m.san, from: m.from, to: m.to, captured: { w: [...taken.w], b: [...taken.b] }, check: c.inCheck() });
+    }
+    return out;
+  }
   // PGN of the game so far, built from a fresh board so header changes never touch the live one.
   // Unnamed seats are written "?" (the PGN convention for unknown). Date is the UTC day of the request.
   pgn(date = new Date()) {
@@ -382,6 +394,12 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
         return push(r);
       }
       if (!room) return err('join a room first');
+      if (m.type === 'replay') { // every position for stepping through; any room member, answered to this socket only
+        const now = Date.now();
+        if (now - (ws.lastReplay ?? 0) < REPLAY_GAP_MS) return;
+        ws.lastReplay = now;
+        return ws.send(JSON.stringify({ type: 'replay', plies: room.game.positions() }));
+      }
       if (m.type === 'pgn') { // game record for anyone in the room, spectators included; answered to this socket only
         const now = Date.now();
         if (now - (ws.lastPgn ?? 0) < PGN_GAP_MS) return;

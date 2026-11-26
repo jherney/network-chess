@@ -515,5 +515,65 @@ for (const [name, script, first] of [['RETRY', [null, null, { from: 'e2', to: 'e
   assert.equal(leaked, false, 'PGN goes only to the asker');
   for (const w of [a, b, sp]) w.close(); s5.close();
 }
+
+// Replay: Game.positions() and the websocket {type:'replay'} message
+{
+  const SAN = (g, list) => { for (const x of list) assert.ok(g.chess.move(x), x); };
+  const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  let g = new Game();
+  let ps = g.positions(); assert.equal(ps.length, 1); assert.equal(ps[0].fen, START); assert.equal(ps[0].san, null); assert.equal(ps[0].check, false);
+  assert.deepEqual(ps[0].captured, { w: [], b: [] }); // empty game: only ply 0
+  // capture, promotion with capture, check
+  SAN(g, ['a4','b5','axb5','a6','bxa6','e6','a7','Qh4','axb8=Q','Qxf2+']);
+  const live = g.chess.fen(), hist = g.chess.history().join(' ');
+  ps = g.positions();
+  assert.equal(ps.length, 11); assert.equal(g.chess.fen(), live); assert.equal(g.chess.history().join(' '), hist); // live board untouched
+  const ref = new Chess(); ps.slice(1).forEach((p, i) => { ref.move(p.san); assert.equal(p.fen, ref.fen(), `ply ${i + 1}`); assert.equal(p.check, ref.inCheck()); });
+  assert.deepEqual(ps[3].captured, { w: ['p'], b: [] }); assert.deepEqual(ps[2].captured, { w: [], b: [] });
+  assert.deepEqual(ps[5].captured, { w: ['p', 'p'], b: [] });
+  assert.deepEqual([ps[9].san, ps[9].from, ps[9].to], ['axb8=Q', 'a7', 'b8']); assert.deepEqual(ps[9].captured, { w: ['p', 'p', 'n'], b: [] });
+  assert.match(ps[9].fen, /^rQb1kbnr/); assert.equal(ps[9].check, false);
+  assert.deepEqual(ps[10].captured, { w: ['p', 'p', 'n'], b: ['p'] }); assert.equal(ps[10].check, true);
+  assert.deepEqual(ps[10].captured, g.view('w').captured); assert.deepEqual([ps[10].from, ps[10].to], [g.view('w').last.from, g.view('w').last.to]);
+  // castling and en passant
+  g = new Game(); SAN(g, ['e4','a6','e5','f5','exf6','Nxf6','Nf3','e6','Be2','Be7','O-O','O-O']);
+  ps = g.positions();
+  assert.deepEqual(ps[5].captured, { w: ['p'], b: [] }); assert.equal(ps[5].fen.split(' ')[0], 'rnbqkbnr/1pppp1pp/p4P2/8/8/8/PPPP1PPP/RNBQKBNR');
+  assert.deepEqual(ps[6].captured, { w: ['p'], b: ['p'] });
+  assert.equal(ps[11].fen.split(' ')[0], 'rnbqk2r/1pppb1pp/p3pn2/8/8/5N2/PPPPBPPP/RNBQ1RK1'); assert.equal(ps[11].san, 'O-O');
+  assert.equal(ps[12].san, 'O-O'); assert.equal(ps[12].fen.split(' ')[0], 'rnbq1rk1/1pppb1pp/p3pn2/8/8/5N2/PPPPBPPP/RNBQ1RK1'); assert.equal(ps[12].fen, g.chess.fen());
+  // takeback shrinks it
+  g = new Game(); for (const [f, t] of [['e2','e4'],['e7','e5']]) assert.equal(g.move(g.chess.turn(), { from: f, to: t }), null);
+  assert.equal(g.positions().length, 3); assert.equal(g.act('w', 'takeback'), null); assert.equal(g.act('b', 'tbaccept'), null);
+  assert.equal(g.positions().length, g.chess.history().length + 1); assert.ok(g.positions().length < 3);
+
+  const s6 = createServer(); await new Promise(r => s6.listen(0, r));
+  const mk = () => new Promise(res => {
+    const w = new WebSocket(`ws://localhost:${s6.address().port}`); const q = []; let wait;
+    w.on('message', d => { const m = JSON.parse(d); wait ? (wait(m), wait = null) : q.push(m); });
+    w.next = () => new Promise(r => q.length ? r(q.shift()) : (wait = r));
+    w.on('open', () => res(w));
+  });
+  const un = async (w, p) => { for (;;) { const m = await w.next(); if (p(m)) return m; } };
+  const quiet = async (w, type) => { let n = 0; for (;;) { const m = await Promise.race([w.next(), new Promise(r => setTimeout(() => r(null), 100))]); if (!m) return n; if (m.type === type) n++; } };
+  const J = o => JSON.stringify(o);
+  const [a, b, sp] = [await mk(), await mk(), await mk()];
+  a.send(J({ type: 'replay' })); assert.equal((await un(a, m => m.type === 'error')).message, 'join a room first');
+  a.send(J({ type: 'join', room: 'rp1' })); await un(a, m => m.type === 'state');
+  b.send(J({ type: 'join', room: 'rp1' })); await un(b, m => m.type === 'state');
+  sp.send(J({ type: 'join', room: 'rp1', spectate: true })); await un(sp, m => m.type === 'state');
+  sp.send(J({ type: 'replay' })); assert.equal((await un(sp, m => m.type === 'replay')).plies.length, 1); // spectator, empty game
+  a.send(J({ type: 'move', from: 'e2', to: 'e4' })); await un(sp, m => m.type === 'state' && m.history.length === 1);
+  await new Promise(r => setTimeout(r, 550));
+  sp.send(J({ type: 'replay', plies: 'x', fen: 'bad', extra: 1 }));
+  const r = await un(sp, m => m.type === 'replay');
+  assert.equal(r.plies.length, 2); assert.equal(r.plies[1].san, 'e4');
+  sp.send(J({ type: 'replay' })); // inside the gap: dropped
+  assert.equal(await quiet(sp, 'replay'), 0, 'second request inside the gap is ignored');
+  await new Promise(r => setTimeout(r, 450));
+  a.send(J({ type: 'replay' })); await un(a, m => m.type === 'replay');
+  assert.equal(await quiet(b, 'replay'), 0, 'replay goes only to the asker');
+  for (const w of [a, b, sp]) w.close(); s6.close();
+}
 console.log('all tests passed');
 for (const w of [c]) w.close(); server.close(); process.exit(0);
