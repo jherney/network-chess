@@ -280,7 +280,7 @@ export class Game {
   }
 }
 
-export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, maxSpectators = 20, engine = createEngineWorker() } = {}) {
+export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, maxSpectators = 20, engine = createEngineWorker(), thinkTimeoutMs = 8000 } = {}) {
   const server = http.createServer((req, res) => {
     const url = req.url.split('?')[0];
     if (url === '/rooms') { // the lobby's list: every room with its state
@@ -306,13 +306,19 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
   };
   const perIp = new Map();
   server.on('close', () => engine.close());
+  // One search that always settles: a crashed or never-answering engine counts as a failed search (null), so `thinking` cannot stick.
+  const search = (fen, level, history) => new Promise(resolve => {
+    const timer = setTimeout(resolve, thinkTimeoutMs, null);
+    timer.unref();
+    engine.choose(fen, level, history).then(resolve, () => resolve(null)).finally(() => clearTimeout(timer));
+  });
   // Think in the worker; apply the result only if the room and position are still the ones it was asked about.
   const think = room => {
     const g = room.game;
     if (room.thinking || !g.computerToMove()) return;
     const fen = g.chess.fen(), color = g.computer.color;
     room.thinking = true;
-    engine.choose(fen, g.computer.level, g.chess.history()).catch(() => null).then(move => { // a crashed worker counts as a failed search, like a null move
+    search(fen, g.computer.level, g.chess.history()).then(move => {
       room.thinking = false;
       if (![...rooms.values()].includes(room)) return;
       if (g.chess.fen() !== fen || !g.computerToMove()) return push(room); // stale: push reschedules if the computer is still to move
@@ -436,6 +442,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
       else if (m.type === 'action') e = room.game.act(ws.color, m.action);
       else if (m.type === 'rematch') {
         if (room.game.rematch(ws.color)) {
+          room.cpuFails = 0; // a new game starts with a clean failure count
           [room.sockets.w, room.sockets.b] = [room.sockets.b, room.sockets.w]; // seats swapped with colours
           for (const c of ['w', 'b']) if (room.sockets[c]) room.sockets[c].color = c;
         }
