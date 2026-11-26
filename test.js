@@ -682,5 +682,26 @@ for (const [name, script, first] of [['RETRY', [null, null, { from: 'e2', to: 'e
   assert.equal(gr.game.chess.history().join(), 'e4,e5'); assert.equal(gr.thinking, false); assert.equal(calls, 1);
   w2.close(); sg.close();
 }
+
+// A never-answering engine does not stick the room; failures do not carry over a rematch
+{
+  const waitFor = async (cond, ms) => { for (const end = Date.now() + ms; Date.now() < end && !cond();) await new Promise(r => setTimeout(r, 10)); return cond(); };
+  const hung = { choose: () => new Promise(() => {}), close() {} };
+  const sx = createServer({ engine: hung, thinkTimeoutMs: 100 }); await new Promise(r => sx.listen(0, r));
+  const hx = new WebSocket(`ws://localhost:${sx.address().port}`); await new Promise(r => hx.on('open', r));
+  hx.send(JSON.stringify({ type: 'join', room: 'hangmv', vs: 'easy', play: 'b' })); // the computer is White and never gets an answer
+  const hr = () => sx.rooms.get('HANGMV');
+  assert.ok(await waitFor(() => hr()?.game.chess.history().length >= 1, 5000), 'after repeated timeouts the computer still moves');
+  assert.ok(await waitFor(() => hr().thinking === false, 1000));
+  assert.equal(hr().cpuFails, 0);
+  // rematch resets the failure count
+  hr().cpuFails = 2;
+  hx.send(JSON.stringify({ type: 'action', action: 'resign' }));
+  assert.ok(await waitFor(() => hr().game.result, 2000));
+  hx.send(JSON.stringify({ type: 'rematch' }));
+  assert.ok(await waitFor(() => !hr().game.result, 2000));
+  assert.equal(hr().cpuFails, 0, 'a rematch resets the failure count');
+  hx.close(); sx.close();
+}
 console.log('all tests passed');
 for (const w of [c]) w.close(); server.close(); process.exit(0);
