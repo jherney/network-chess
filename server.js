@@ -302,7 +302,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
     if (room.thinking || !g.computerToMove()) return;
     const fen = g.chess.fen(), color = g.computer.color;
     room.thinking = true;
-    engine.choose(fen, g.computer.level).then(move => {
+    engine.choose(fen, g.computer.level).catch(() => null).then(move => { // a crashed worker counts as a failed search, like a null move
       room.thinking = false;
       if (![...rooms.values()].includes(room)) return;
       if (g.chess.fen() !== fen || !g.computerToMove()) return push(room); // stale: push reschedules if the computer is still to move
@@ -313,7 +313,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
         room.cpuFails = 0;
       }
       push(room);
-    });
+    }).catch(e => console.error('computer move failed:', e));
   };
   const push = room => {
     clearTimeout(room.flag);
