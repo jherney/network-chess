@@ -1,0 +1,11 @@
+Could not copy: select the text below | hidden=false
+[Event "Network Chess"]
+[Site "LAN"]
+[Date "2026.11.26"]
+[Round "-"]
+[White "Botty"]
+[Black "Me"]
+[Result "*"]
+[TimeControl "-"]
+
+1. e4 e5 2. Nf3 *

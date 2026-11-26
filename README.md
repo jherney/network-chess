@@ -34,6 +34,7 @@ Developed and tested on Node 24.
 - Move sounds (synthesized, no audio files) for moves, captures, check, castling and game end; a Sound button mutes them.
 - Board themes: a "Board theme" menu next to Sound switches between Classic, Green, Blue-grey and High contrast; the choice is saved in this browser. Last-move, check, selected-square and legal-move markers keep their shapes in every theme.
 - Last-move highlight, and each side's captured pieces shown beside its clock.
+- **PGN export**: once a move exists, "Copy PGN" and "Download PGN" (players and spectators) give the game as standard PGN with Seven Tag Roster, TimeControl and Termination; unnamed seats are "?". Copy falls back to a selectable text box on plain http. Export only, no import.
 - Keyboard and screen-reader friendly board (each square is a labelled button).
 
 Idle rooms are deleted after 10 minutes with nobody connected. The server also limits abuse: 200 rooms, 30 connections per address, and a browser page from another site cannot open a game connection (the Origin must match).

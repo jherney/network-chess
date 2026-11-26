@@ -454,5 +454,66 @@ for (const [name, script, first] of [['RETRY', [null, null, { from: 'e2', to: 'e
   assert.equal((await un(p1b, m => m.text === 'swap')).from, 'Alice (2) (White)');
   for (const w of [p1b, p2, sp, sp2]) w.close(); s4.close();
 }
+
+// PGN export: Game.pgn() and the websocket {type:'pgn'} message
+{
+  const mvs = (g, list) => { for (const [f, t] of list) assert.equal(g.move(g.chess.turn(), { from: f, to: t }), null, `${f}${t}`); };
+  const tag = (txt, k) => txt.match(new RegExp(`^\\[${k} "(.*)"\\]$`, 'm'))?.[1];
+  const day = new Date(2026, 2, 9, 12); // local noon: the Date header is the server's local day, so this holds in any timezone
+  const roundTrip = (g, txt) => { const c = new Chess(); c.loadPgn(txt); assert.equal(c.fen(), g.chess.fen()); return c; };
+  // finished game (fool's mate), named, timed with increment
+  let g = new Game(10, Date.now, 3); g.names = { w: 'Ann', b: 'Bob' };
+  mvs(g, [['f2','f3'],['e7','e5'],['g2','g4'],['d8','h4']]);
+  let txt = g.pgn(day);
+  assert.deepEqual(['Event','Site','Date','Round','White','Black','Result','TimeControl','Termination'].map(k => tag(txt, k)),
+    ['Network Chess', 'LAN', '2026.03.09', '-', 'Ann', 'Bob', '0-1', '600+3', 'normal']);
+  assert.match(txt, /1\. f3 e5 2\. g4 Qh4# 0-1\s*$/); roundTrip(g, txt);
+  // running, unnamed, untimed
+  g = new Game(); mvs(g, [['e2','e4'],['e7','e5'],['g1','f3']]); txt = g.pgn(day);
+  assert.deepEqual(['White','Black','Result','TimeControl','Termination'].map(k => tag(txt, k)), ['?', '?', '*', '-', undefined]);
+  assert.match(txt, /1\. e4 e5 2\. Nf3 \*\s*$/); roundTrip(g, txt);
+  assert.equal(g.chess.history().length, 3); assert.equal(new Game().pgn(day).includes('1.'), false); // live board untouched, empty game ok
+  // name with quotes cannot break the header
+  g.names.w = 'A"B\\'; roundTrip(g, g.pgn(day));
+  // resignation, draw by agreement, timeout, computer name
+  g.act('b', 'resign'); txt = g.pgn(day); assert.equal(tag(txt, 'Result'), '1-0'); assert.equal(tag(txt, 'Termination'), 'resignation');
+  g = new Game(); mvs(g, [['e2','e4']]); g.act('w', 'offer'); g.act('b', 'accept'); txt = g.pgn(day);
+  assert.equal(tag(txt, 'Result'), '1/2-1/2'); assert.equal(tag(txt, 'Termination'), 'agreement'); roundTrip(g, txt);
+  let t = 0; g = new Game(1, () => t); mvs(g, [['e2','e4'],['e7','e5']]); t = 100000; assert.ok(g.expire()); txt = g.pgn(day);
+  assert.equal(tag(txt, 'Result'), '0-1'); assert.equal(tag(txt, 'Termination'), 'time forfeit'); assert.equal(tag(txt, 'TimeControl'), '60+0');
+  g = new Game(); g.addComputer('b', 'hard'); assert.equal(tag(g.pgn(day), 'Black'), 'Computer (hard)');
+  g = new Game(); g.chess.load('7k/5Q2/6K1/8/8/8/8/8 b - - 0 1'); // stalemate, "normal"
+  g.result = g.autoEnd(); assert.equal(tag(g.pgn(day), 'Termination'), 'normal');
+
+  // over the wire: player, spectator, rate limit, reply goes to the requester only
+  const s5 = createServer(); await new Promise(r => s5.listen(0, r));
+  const mk = () => new Promise(res => {
+    const w = new WebSocket(`ws://localhost:${s5.address().port}`); const q = []; let wait;
+    w.on('message', d => { const m = JSON.parse(d); wait ? (wait(m), wait = null) : q.push(m); });
+    w.next = () => new Promise(r => q.length ? r(q.shift()) : (wait = r));
+    w.on('open', () => res(w));
+  });
+  const un = async (w, p) => { for (;;) { const m = await w.next(); if (p(m)) return m; } };
+  const J = o => JSON.stringify(o);
+  const [a, b, sp] = [await mk(), await mk(), await mk()];
+  a.send(J({ type: 'pgn' })); assert.equal((await un(a, m => m.type === 'error')).message, 'join a room first');
+  a.send(J({ type: 'join', room: 'pg1', name: 'Ann' })); await un(a, m => m.type === 'state');
+  b.send(J({ type: 'join', room: 'pg1', name: 'Bob' })); await un(b, m => m.type === 'state');
+  sp.send(J({ type: 'join', room: 'pg1', spectate: true })); await un(sp, m => m.type === 'state');
+  a.send(J({ type: 'move', from: 'e2', to: 'e4' })); await un(sp, m => m.type === 'state' && m.history.length === 1);
+  sp.send(J({ type: 'pgn' }));
+  const r1 = await un(sp, m => m.type === 'pgn');
+  assert.equal(tag(r1.text, 'White'), 'Ann'); assert.match(r1.text, /1\. e4 \*\s*$/);
+  sp.send(J({ type: 'pgn' })); // immediately again: dropped
+  await new Promise(r => setTimeout(r, 150));
+  let got = 0; for (;;) { const m = await Promise.race([sp.next(), new Promise(r => setTimeout(() => r(null), 100))]); if (!m) break; if (m.type === 'pgn') got++; }
+  assert.equal(got, 0, 'second request inside the gap is ignored');
+  await new Promise(r => setTimeout(r, 450));
+  sp.send(J({ type: 'pgn', text: 'ignored' })); assert.equal((await un(sp, m => m.type === 'pgn')).text, r1.text);
+  a.send(J({ type: 'pgn' })); await un(a, m => m.type === 'pgn');
+  let leaked = false; for (;;) { const m = await Promise.race([b.next(), new Promise(r => setTimeout(() => r(null), 100))]); if (!m) break; if (m.type === 'pgn') leaked = true; }
+  assert.equal(leaked, false, 'PGN goes only to the asker');
+  for (const w of [a, b, sp]) w.close(); s5.close();
+}
 console.log('all tests passed');
 for (const w of [c]) w.close(); server.close(); process.exit(0);

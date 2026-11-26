@@ -32,6 +32,7 @@ function maxRepetition(chess) {
 }
 
 const MAX_ROOMS = 200, MAX_CONNS_PER_IP = 30, MAX_BUFFERED = 1 << 20; // abuse limits: rooms, sockets per address, unsent bytes before a slow client is dropped
+const PGN_GAP_MS = 500; // minimum gap between one socket's PGN requests
 const CHAT_MAX = 200, CHAT_KEEP = 50, CHAT_GAP_MS = 250; // chat: characters per line, lines kept per room, minimum gap between one socket's lines
 export const CLOCK_MINUTES = [0, 1, 3, 5, 10, 15]; // 0 = untimed
 export const CLOCK_INCREMENTS = [0, 2, 3, 5, 10]; // seconds added after each move
@@ -223,6 +224,24 @@ export class Game {
     }
     return { last, captured: taken };
   }
+  // PGN of the game so far, built from a fresh board so header changes never touch the live one.
+  // Unnamed seats are written "?" (the PGN convention for unknown). Date is the UTC day of the request.
+  pgn(date = new Date()) {
+    const c = new Chess();
+    for (const san of this.chess.history()) c.move(san);
+    const r = this.result;
+    const result = !r ? '*' : r.winner === 'w' ? '1-0' : r.winner === 'b' ? '0-1' : '1/2-1/2';
+    const reason = !r ? null : /timeout/.test(r.reason) ? 'time forfeit' : r.reason === 'resignation' ? 'resignation'
+      : /draw agreed|claimed/.test(r.reason) ? 'agreement' : 'normal';
+    const h = {
+      Event: 'Network Chess', Site: 'LAN', Date: `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, '0')}.${String(date.getDate()).padStart(2, '0')}` /* server's local day */, Round: '-',
+      White: this.names.w ?? '?', Black: this.names.b ?? '?', Result: result,
+      TimeControl: this.minutes ? `${this.minutes * 60}+${this.increment}` : '-',
+    };
+    if (reason) h.Termination = reason;
+    for (const [k, v] of Object.entries(h)) c.setHeader(k, String(v).replace(/["\\]/g, "'"));
+    return c.pgn();
+  }
   // color null is a spectator: the same state with no legal moves.
   view(color) {
     const c = this.chess;
@@ -363,6 +382,12 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
         return push(r);
       }
       if (!room) return err('join a room first');
+      if (m.type === 'pgn') { // game record for anyone in the room, spectators included; answered to this socket only
+        const now = Date.now();
+        if (now - (ws.lastPgn ?? 0) < PGN_GAP_MS) return;
+        ws.lastPgn = now;
+        return ws.send(JSON.stringify({ type: 'pgn', text: room.game.pgn() }));
+      }
       if (m.type === 'chat') { // players and spectators; the last CHAT_KEEP lines are kept for late joiners
         const text = typeof m.text === 'string' ? m.text.trim().slice(0, CHAT_MAX) : '';
         const now = Date.now();
