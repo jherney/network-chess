@@ -226,7 +226,7 @@ assert.equal((await until(sp, m => m.type === 'error')).message, 'no such room')
 const wa = await client(), wb = await client();
 wa.send(JSON.stringify({ type: 'join', room: 'watch', minutes: 5, increment: 3 })); await until(wa, m => m.type === 'state');
 let listed = (await rooms()).find(r => r.room === 'WATCH');
-assert.deepEqual(listed, { room: 'WATCH', seats: 1, moves: 0, over: false, minutes: 5, increment: 3, vs: null, spectators: 0 });
+assert.deepEqual(listed, { room: 'WATCH', names: { w: null, b: null }, seats: 1, moves: 0, over: false, minutes: 5, increment: 3, vs: null, spectators: 0 });
 wb.send(JSON.stringify({ type: 'join', room: 'watch' })); await until(wb, m => m.type === 'state');
 sp.send(JSON.stringify({ type: 'join', room: 'watch', spectate: true }));
 const sj = await until(sp, m => m.type === 'joined'); assert.equal(sj.color, null);
@@ -398,6 +398,61 @@ for (const [name, script, first] of [['RETRY', [null, null, { from: 'e2', to: 'e
   assert.equal(cr().thinking, false); assert.equal(cr().game.chess.history().length, 0, 'the stale reply was not applied');
   await new Promise(r => setTimeout(r, 700)); assert.equal(cr().game.chess.history().length, 0);
   h.close(); s3.close();
+}
+
+// Player names: sanitising, duplicates, rematch swap, summary, chat labels, computer, rejoin
+{
+  const { cleanName } = await import('./server.js');
+  assert.equal(cleanName('  Al \t\n  ice\u0007 '), 'Al ice');
+  assert.equal(cleanName('x'.repeat(30)), 'x'.repeat(20));
+  assert.equal(cleanName('a'.repeat(19) + '  b'), 'a'.repeat(19)); // cut then trimmed
+  for (const bad of [42, null, {}, ['a'], '   ', '\u0001\u0002']) assert.equal(cleanName(bad), null);
+  assert.equal(cleanName('<img src=x onerror=alert(1)>'), '<img src=x onerror=a');
+  const ng = new Game(); ng.players = { w: 'A', b: 'B' };
+  ng.setName('w', 'Alex'); ng.setName('b', 'Alex');
+  assert.deepEqual(ng.view('w').names, { w: 'Alex', b: 'Alex (2)' });
+  assert.deepEqual(ng.summary().names, { w: 'Alex', b: 'Alex (2)' });
+  ng.online = { w: true, b: true }; ng.act('w', 'resign'); ng.rematch('w'); ng.rematch('b');
+  assert.deepEqual(ng.view(null).names, { w: 'Alex (2)', b: 'Alex' }); // names follow the seat
+  assert.deepEqual(new Game().view(null).names, { w: null, b: null });
+  const cg = new Game(); cg.addComputer('b', 'hard'); assert.equal(cg.view(null).names.b, 'Computer (hard)');
+
+  const s4 = createServer(); await new Promise(r => s4.listen(0, r));
+  const mk = () => new Promise(res => {
+    const w = new WebSocket(`ws://localhost:${s4.address().port}`); const q = []; let wait;
+    w.on('message', d => { const m = JSON.parse(d); wait ? (wait(m), wait = null) : q.push(m); });
+    w.next = () => new Promise(r => q.length ? r(q.shift()) : (wait = r));
+    w.on('open', () => res(w));
+  });
+  const un = async (w, p) => { for (;;) { const m = await w.next(); if (p(m)) return m; } };
+  const [p1, p2, sp, sp2] = [await mk(), await mk(), await mk(), await mk()];
+  p1.send(JSON.stringify({ type: 'join', room: 'nm1', name: '  Alice  ', token: 'tokenAlice1' })); await un(p1, m => m.type === 'state');
+  p2.send(JSON.stringify({ type: 'join', room: 'nm1', name: 'Alice' }));
+  assert.deepEqual((await un(p2, m => m.type === 'state')).names, { w: 'Alice', b: 'Alice (2)' });
+  sp.send(JSON.stringify({ type: 'join', room: 'nm1', spectate: true, name: 'Zed' })); await un(sp, m => m.type === 'state');
+  sp2.send(JSON.stringify({ type: 'join', room: 'nm1', spectate: true, name: 7 })); await un(sp2, m => m.type === 'state');
+  p1.send(JSON.stringify({ type: 'chat', text: 'hi' }));
+  assert.equal((await un(p2, m => m.type === 'chat')).from, 'Alice (White)');
+  p2.send(JSON.stringify({ type: 'chat', text: 'yo' }));
+  assert.equal((await un(p1, m => m.type === 'chat' && m.text === 'yo')).from, 'Alice (2) (Black)');
+  sp.send(JSON.stringify({ type: 'chat', text: 'hey' })); assert.equal((await un(p1, m => m.text === 'hey')).from, 'Zed (watching)');
+  sp2.send(JSON.stringify({ type: 'chat', text: 'hey' })); assert.equal((await un(p1, m => m.text === 'hey')).from, 'Spectator');
+  const rows = await (await fetch(`http://localhost:${s4.address().port}/rooms`)).json();
+  assert.deepEqual(rows.find(r => r.room === 'NM1').names, { w: 'Alice', b: 'Alice (2)' });
+  // rejoin keeps the name
+  p1.close(); await un(p2, m => m.type === 'state' && !m.opponent);
+  const p1b = await mk();
+  p1b.send(JSON.stringify({ type: 'join', room: 'nm1', rejoin: true, name: 'Alice', token: 'tokenAlice1' }));
+  assert.equal((await un(p1b, m => m.type === 'joined')).color, 'w');
+  assert.deepEqual((await un(p1b, m => m.type === 'state')).names, { w: 'Alice', b: 'Alice (2)' });
+  // rematch swaps names with colours over the wire
+  p1b.send(JSON.stringify({ type: 'action', action: 'resign' })); await un(p2, m => m.type === 'state' && m.result);
+  p1b.send(JSON.stringify({ type: 'rematch' })); p2.send(JSON.stringify({ type: 'rematch' }));
+  assert.deepEqual((await un(p2, m => m.type === 'state' && !m.result)).names, { w: 'Alice (2)', b: 'Alice' });
+  await new Promise(r => setTimeout(r, 300)); // chat rate limit
+  p2.send(JSON.stringify({ type: 'chat', text: 'swap' }));
+  assert.equal((await un(p1b, m => m.text === 'swap')).from, 'Alice (2) (White)');
+  for (const w of [p1b, p2, sp, sp2]) w.close(); s4.close();
 }
 console.log('all tests passed');
 for (const w of [c]) w.close(); server.close(); process.exit(0);

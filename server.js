@@ -39,6 +39,14 @@ export const CLOCK_INCREMENTS = [0, 2, 3, 5, 10]; // seconds added after each mo
 const CPU = 'computer'; // seat token held by the computer opponent
 const CPU_THINK_MS = 400; // pause so the computer's reply is visible
 
+export const NAME_MAX = 20;
+// Free-text display name: strings only, control characters and whitespace runs collapsed, capped at NAME_MAX.
+export function cleanName(raw) {
+  if (typeof raw !== 'string') return null;
+  const n = raw.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim().slice(0, NAME_MAX).trim();
+  return n || null;
+}
+
 export class Game {
   // minutes: time per side (0 = untimed); increment: seconds added after each move except White's first.
   // The clock starts once White has moved; `now` is injectable for tests.
@@ -49,6 +57,7 @@ export class Game {
     this.players = { w: null, b: null }; // reconnect tokens
     this.online = { w: false, b: false }; // socket currently connected
     this.computer = null; // { color, level } when one seat is played by the engine
+    this.names = { w: null, b: null }; // display names; they travel with the seat through a rematch swap
     this.reset();
   }
   reset() {
@@ -85,7 +94,7 @@ export class Game {
     this.rematchVotes.add(color);
     if (this.computer) this.rematchVotes.add(this.computer.color); // the computer always accepts
     if (this.rematchVotes.size < 2) return false;
-    for (const k of ['players', 'online']) [this[k].w, this[k].b] = [this[k].b, this[k].w];
+    for (const k of ['players', 'online', 'names']) [this[k].w, this[k].b] = [this[k].b, this[k].w];
     if (this.computer) this.computer.color = this.computer.color === 'w' ? 'b' : 'w';
     this.reset();
     return true;
@@ -94,6 +103,7 @@ export class Game {
   addComputer(color, level) {
     this.computer = { color, level };
     this.players[color] = CPU;
+    this.names[color] = `Computer (${level})`;
     this.online[color] = true;
   }
   computerToMove() {
@@ -189,8 +199,15 @@ export class Game {
     return null;
   }
   // One line for the lobby list: what a passer-by needs to decide whether to join or watch.
+  // Store a player's name on their seat (ignored when empty); a name the other seat already shows gets " (2)".
+  setName(color, raw) {
+    const n = cleanName(raw);
+    if (!n) return;
+    this.names[color] = n === this.names[color === 'w' ? 'b' : 'w'] ? `${n} (2)` : n;
+  }
   summary() {
     return {
+      names: { ...this.names },
       seats: (this.players.w ? 1 : 0) + (this.players.b ? 1 : 0), // 2 = full (the computer holds a seat)
       moves: this.chess.history().length, over: !!this.result,
       minutes: this.minutes, increment: this.increment, vs: this.computer?.level ?? null,
@@ -211,7 +228,7 @@ export class Game {
     const c = this.chess;
     const mine = color !== null && !this.result && c.turn() === color;
     return {
-      type: 'state', you: color, ...this.trail(), fen: c.fen(), turn: c.turn(), check: c.inCheck(),
+      type: 'state', you: color, names: { ...this.names }, ...this.trail(), fen: c.fen(), turn: c.turn(), check: c.inCheck(),
       history: c.history(), result: this.result, drawOffer: this.drawOffer,
       claimable: this.claimable(), opponent: color === null ? this.online.w && this.online.b : this.online[color === 'w' ? 'b' : 'w'],
       takeback: { pending: this.result ? null : this.takeback, left: { w: 3 - this.tbDeclined.w, b: 3 - this.tbDeclined.b }, can: !this.result && !this.takeback && color !== null && this.tbDeclined[color] < 3 && typeof this.takebackPlies(color) === 'number' },
@@ -318,7 +335,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
           const r = rooms.get(code);
           if (!r) return err('no such room');
           if (r.spectators.size >= maxSpectators) return err('too many spectators');
-          room = r; ws.color = null; r.spectators.add(ws);
+          room = r; ws.color = null; ws.name = cleanName(m.name); r.spectators.add(ws);
           ws.send(JSON.stringify({ type: 'joined', room: code, color: null }));
           if (r.chat.length) ws.send(JSON.stringify({ type: 'chatlog', log: r.chat }));
           return ws.send(JSON.stringify(r.game.view(null)));
@@ -340,7 +357,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
         clearTimeout(r.idle);
         const old = r.sockets[c]; // same seat opened elsewhere: the newer connection wins, the old one stops at once
         if (old) { old.replaced = true; old.terminate(); }
-        room = r; ws.color = c; r.sockets[c] = ws; r.game.online[c] = true;
+        room = r; ws.color = c; r.sockets[c] = ws; r.game.online[c] = true; r.game.setName(c, m.name);
         ws.send(JSON.stringify({ type: 'joined', room: code, token, color: c }));
         if (r.chat.length) ws.send(JSON.stringify({ type: 'chatlog', log: r.chat }));
         return push(r);
@@ -351,7 +368,10 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
         const now = Date.now();
         if (!text || now - (ws.lastChat ?? 0) < CHAT_GAP_MS) return;
         ws.lastChat = now;
-        const line = { from: ws.color === 'w' ? 'White' : ws.color === 'b' ? 'Black' : 'Spectator', text };
+        const nm = ws.color ? room.game.names[ws.color] : ws.name;
+        const seat = ws.color === 'w' ? 'White' : 'Black';
+        const from = ws.color ? (nm ? `${nm} (${seat})` : seat) : nm ? `${nm} (watching)` : 'Spectator';
+        const line = { from, text };
         room.chat.push(line);
         if (room.chat.length > CHAT_KEEP) room.chat.shift();
         const out = JSON.stringify({ type: 'chat', ...line });
