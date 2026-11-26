@@ -721,5 +721,19 @@ for (const [name, script, first] of [['RETRY', [null, null, { from: 'e2', to: 'e
   assert.equal(flagged('4k3/8/8/8/8/8/P7/4K3 b - - 0 1').winner, 'w', 'a pawn can promote');
   assert.equal(flagged('4k1n1/8/8/8/8/8/8/4K3 w - - 0 1').winner, null, 'Black K+N vs bare White K, White flags: draw');
 }
+
+// Repetition count is cached per position and never stale
+{
+  const rg = new Game(); rg.players = { w: 'a', b: 'b' };
+  const loop = [['g1','f3'],['g8','f6'],['f3','g1'],['f6','g8']];
+  play(rg, [...loop, ...loop.slice(0, 3)]); // start position seen twice more after the last move below
+  assert.equal(rg.repetition(), 2);
+  const cached = rg._rep; rg.repetition(); rg.view('w'); rg.view('b'); rg.view(null);
+  assert.equal(rg._rep, cached, 'views reuse the cached count');
+  play(rg, [['f6','g8']]); assert.equal(rg.repetition(), 3); assert.ok(rg.drawClaimable());
+  rg.undo(1); assert.equal(rg.repetition(), 2); assert.ok(!rg.drawClaimable(), 'a takeback invalidates the count');
+  play(rg, [['f6','g8']]); assert.ok(rg.drawClaimable());
+  play(rg, [...loop, ...loop]); assert.equal(rg.repetition(), 5); assert.equal(rg.result.reason, 'fivefold repetition');
+}
 console.log('all tests passed');
 for (const w of [c]) w.close(); server.close(); process.exit(0);
