@@ -44,6 +44,7 @@ The challenge is the other person, or the computer at the strength you pick. The
 - [x] Rooms by code, two seats, reconnect to your seat after a reload
 - [x] Server-authoritative chess clock with 0/1/3/5/10/15 minutes and a 0/2/3/5/10 second increment
 - [x] Keyboard and screen-reader friendly board
+- [x] Replay: step through the moves of the current or just-finished game (buttons, clickable move list, keys), live play continues meanwhile
 - [x] Computer opponent: "Play the computer" in the lobby; you choose your colour and one of three strengths (easy, medium, hard); it uses the same board, draws, resign and clock *(guessed)*
 - [x] Spectators and an open-rooms list: the lobby lists every room (settings, state, who is watching) with Join for a free seat and Watch for any room; spectators see the same live board and clocks, read-only, up to 20 a room *(guessed)*
 - [x] Room chat: players and spectators can talk, labelled by seat, 200 characters a line, last 50 lines kept for late joiners *(guessed)*
@@ -64,7 +65,7 @@ The challenge is the other person, or the computer at the strength you pick. The
 ## Out of scope
 - Accounts, ratings, matchmaking or play over the internet: it is for a trusted local network
 - Hints and move analysis
-- Saved or replayable games, and PGN import (export is allowed)
+- Saving games across server restarts, and PGN import (export and replay are allowed; replay works only while the room exists)
 - Persistence: games live in server memory and end when the server restarts
 - Pieces drawn as art: Unicode glyphs only
 

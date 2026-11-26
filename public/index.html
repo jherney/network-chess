@@ -88,6 +88,10 @@
     #lobby button[type=submit] { flex:1 0 100%; }
     #board { border-width:1px; }
   }
+  #replay { margin-top:12px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; } #replay button { min-height:44px; min-width:44px; }
+  #replay [aria-disabled=true] { opacity:.5; cursor:default; } #rv-info { font-size:.9rem; color:#bbb; flex:1 0 100%; margin:0; }
+  #moves button { min-height:44px; min-width:44px; font:inherit; color:inherit; background:transparent; border:1px solid transparent; border-radius:6px; padding:0 6px; cursor:pointer; }
+  #moves button[aria-current=step] { border-color:#9cf; color:#fff; background:#2a2a2a; }
   [hidden] { display:none !important; }
 </style>
 </head>
@@ -118,6 +122,10 @@
     </div>
     <div id="chat"><div id="chat-log" role="log" aria-label="Chat"></div><form id="chat-form"><input id="chat-text" maxlength="200" placeholder="Say something" aria-label="Chat message" autocomplete="off"><button>Send</button></form></div>
     <div id="count" aria-live="off"></div>
+    <div id="replay" role="group" aria-label="Replay moves" hidden>
+      <button id="rv-first" type="button">First</button><button id="rv-prev" type="button">Previous</button><button id="rv-next" type="button">Next</button><button id="rv-last" type="button">Last</button><button id="rv-live" type="button" hidden>Back to live</button>
+      <p id="rv-info" aria-live="off"></p>
+    </div>
     <ol id="moves" aria-label="Moves" aria-live="off"></ol>
     <div id="record" role="group" aria-label="Game record" hidden>
       <button id="pgn-copy" type="button">Copy PGN</button><button id="pgn-dl" type="button">Download PGN</button>
@@ -134,6 +142,7 @@ const ORDER = ['q','r','b','n','p'];
 const GLYPH = { k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟' };
 const $ = id => document.getElementById(id);
 let ws, st = null, color = null, sel = null, room = '', focusSq = null, wasOffered = false, wasTb = false, prevTb = null, prevHist = 0, prevOver = false, tbNote = null;
+let rv = { plies: null, idx: null }, rvWant = null, rvTimer = null, rvNote = null; // replay: positions fetched from the server; idx null = live
 
 // Move sounds: tiny synthesized tones, no audio files. The kind comes from the newest move's SAN.
 let audio = null, muted = false;
@@ -181,7 +190,7 @@ let target = null, retryTimer = null, retries = 0, stopped = false, oppGone = fa
 const BACKOFF = [1000, 2000, 4000, 10000];
 function reconnectUI(on) { $('reconnect-actions').hidden = !on; }
 function toLobby() {
-  clearTimeout(retryTimer); target = null; stopped = false; retries = 0; st = null; sel = null; color = null; oppGone = false;
+  rvReset(); clearTimeout(retryTimer); target = null; stopped = false; retries = 0; st = null; sel = null; color = null; oppGone = false;
   if (ws) { ws.onclose = null; try { ws.close(); } catch {} ws = null; }
   $('chat-log').textContent = ''; reconnectUI(false);
   $('game').hidden = true; $('lobby').hidden = $('rooms').hidden = false; listRooms();
@@ -204,7 +213,7 @@ function connect(code, spectate, rejoin) {
     if (sock !== ws) return;
     const m = JSON.parse(ev.data);
     if (m.type === 'joined') {
-      st = null; sel = null; oppGone = false; backUntil = 0; retries = 0; reconnectUI(false); $('chat-log').textContent = '';
+      rvReset(); st = null; sel = null; oppGone = false; backUntil = 0; retries = 0; reconnectUI(false); $('chat-log').textContent = '';
       color = m.color; room = m.room; if (m.token) localStorage.setItem('chess-token-' + m.room, m.token); $('lobby').hidden = $('rooms').hidden = true; $('game').hidden = false;
     }
     else if (m.type === 'state') {
@@ -213,9 +222,10 @@ function connect(code, spectate, rejoin) {
       if (st && st.opponent && !m.opponent) { oppGone = true; backUntil = 0; }
       else if (oppGone && m.opponent) { oppGone = false; backUntil = Date.now() + 5000; setTimeout(() => st && render(), 5100); }
       else if (!st && !m.opponent && m.history.length && !m.result) oppGone = true; // rejoined while the other seat is away
-      st = m; clockAt = Date.now(); color = m.you; render();
+      st = m; clockAt = Date.now(); color = m.you; rvSync(); render();
     }
     else if (m.type === 'pgn' && typeof m.text === 'string') { const f = pgnWant; pgnWant = null; if (f) f(m.text); }
+    else if (m.type === 'replay' && Array.isArray(m.plies)) rvGot(m.plies);
     else if (m.type === 'chatlog') { $('chat-log').textContent = ''; m.log.forEach(addChat); }
     else if (m.type === 'chat') { addChat(m); if (m.from !== mine()) sound('', false, true); }
     else if (m.type === 'error') {
@@ -335,14 +345,17 @@ function squareName(r, f) { return 'abcdefgh'[f] + (8 - r); }
 
 function render() {
   const board = $('board');
+  const rev = rv.idx !== null ? rv.plies[rv.idx] : null;
+  const V = rev ? { fen: rev.fen, last: rev.from ? { from: rev.from, to: rev.to } : null, check: rev.check, turn: rev.fen.split(' ')[1], captured: rev.captured } : st;
+  const focusedPly = $('moves').contains(document.activeElement) ? document.activeElement.dataset.ply : null;
   const focused = board.contains(document.activeElement) ? document.activeElement.dataset.sq : null;
   board.replaceChildren();
   let rowEl = null;
-  const rows = st.fen.split(' ')[0].split('/').map(row => [...row].flatMap(ch => /\d/.test(ch) ? Array(+ch).fill(null) : [ch]));
+  const rows = V.fen.split(' ')[0].split('/').map(row => [...row].flatMap(ch => /\d/.test(ch) ? Array(+ch).fill(null) : [ch]));
   const flip = color === 'b';
   const firstSq = squareName(flip ? 7 : 0, flip ? 7 : 0);
   const rowsHave = n => /^[a-h][1-8]$/.test(n); // spectators see White at the bottom
-  const targets = sel ? st.legal.filter(m => m.from === sel).map(m => m.to) : [];
+  const targets = sel && !rev ? st.legal.filter(m => m.from === sel).map(m => m.to) : [];
   for (let i = 0; i < 64; i++) {
     const r = flip ? 7 - (i >> 3) : i >> 3, f = flip ? 7 - (i & 7) : i & 7;
     const name = squareName(r, f), p = rows[r][f];
@@ -351,13 +364,13 @@ function render() {
     d.type = 'button'; d.setAttribute('role', 'gridcell'); d.setAttribute('aria-selected', String(name === sel));
     d.tabIndex = name === (focusSq && rowsHave(focusSq) ? focusSq : firstSq) ? 0 : -1; d.dataset.sq = name;
     d.className = 'sq ' + ((r + f) % 2 ? 'd' : 'l');
-    if (st.last && (name === st.last.from || name === st.last.to)) d.classList.add('last');
+    if (V.last && (name === V.last.from || name === V.last.to)) d.classList.add('last');
     if (name === sel) d.classList.add('sel');
     if (targets.includes(name)) d.classList.add('tgt');
     if (p) {
       const white = p === p.toUpperCase();
       d.insertAdjacentHTML('beforeend', `<span class="${white ? 'w' : 'b'}">${GLYPH[p.toLowerCase()]}\uFE0E</span>`);
-      if (st.check && p === (st.turn === 'w' ? 'K' : 'k')) d.classList.add('chk');
+      if (V.check && p === (V.turn === 'w' ? 'K' : 'k')) d.classList.add('chk');
     }
     if ((i & 7) === 7) d.insertAdjacentHTML('beforeend', `<span class="coord r">${8 - r}</span>`);
     if (i >> 3 === 7) d.insertAdjacentHTML('beforeend', `<span class="coord f">${'abcdefgh'[f]}</span>`);
@@ -390,11 +403,16 @@ function render() {
   if (tbIn) s = 'Opponent asks to take back a move — accept or decline';
   else if (tbOut) s = 'Takeback requested — waiting for opponent';
   else if (tbNote && !st.result && Date.now() - tbNote.at < 6000) s = tbNote.text + ' — ' + s;
+  if (rev) {
+    const n = st.history.length, fresh = n - (rv.plies.length - 1);
+    s = (rv.idx ? `Reviewing move ${rv.idx} of ${n}: ${rev.san} by ${rv.idx % 2 ? 'White' : 'Black'}.` : `Reviewing the start position, before move 1 of ${n}.`) + ' Press Back to live to return.' + (fresh > 0 ? ` ${fresh} new ${fresh === 1 ? 'move' : 'moves'}.` : '') + (offered || tbIn || tbOut || st.result ? ' ' + s : '');
+  }
+  if (rvNote && Date.now() - rvNote.at < 6000) s = rvNote.text + ' ' + s;
   setStatus(s);
   drawClocks();
   const mine = color || 'w'; // spectators see White at the bottom
   for (const [id, c] of [['cap-top', mine === 'w' ? 'b' : 'w'], ['cap-bot', mine]]) {
-    const types = [...st.captured[c]].sort((x, y) => ORDER.indexOf(x) - ORDER.indexOf(y)); // the pieces c has taken, most valuable first
+    const types = [...V.captured[c]].sort((x, y) => ORDER.indexOf(x) - ORDER.indexOf(y)); // the pieces c has taken, most valuable first
     const el = $(id);
     el.replaceChildren(...types.map(t => { const s = document.createElement('span'); s.className = c === 'w' ? 'b' : 'w'; s.textContent = GLYPH[t] + '\uFE0E'; return s; }));
     el.setAttribute('aria-label', `${names[c]}${st.names?.[c] ? ', ' + COLOUR[c] : ''} has captured: ${types.length ? types.map(t => PIECE[t]).join(', ') : 'nothing'}`);
@@ -420,8 +438,24 @@ function render() {
   const n = st.history.length;
   $('count').textContent = n ? `Move ${Math.ceil(n / 2)} · ${n} ${n === 1 ? 'half-move' : 'half-moves'}` : 'No moves yet';
   const lis = [];
-  for (let i = 0; i < st.history.length; i += 2) { const li = document.createElement('li'); li.textContent = `${i / 2 + 1}. ${st.history[i]}${st.history[i + 1] ? ' ' + st.history[i + 1] : ''}`; lis.push(li); }
+  for (let i = 0; i < st.history.length; i += 2) {
+    const li = document.createElement('li'); li.append(`${i / 2 + 1}. `);
+    for (const ply of [i + 1, i + 2]) {
+      if (ply > st.history.length) break;
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = st.history[ply - 1]; b.dataset.ply = String(ply);
+      b.setAttribute('aria-label', `Move ${ply}: ${st.history[ply - 1]} by ${ply % 2 ? 'White' : 'Black'}`);
+      if (ply === rv.idx) b.setAttribute('aria-current', 'step');
+      b.onclick = () => rvGo(ply); li.append(b);
+    }
+    lis.push(li);
+  }
   $('moves').replaceChildren(...lis); $('record').hidden = !n;
+  if (focusedPly) $('moves').querySelector(`[data-ply="${focusedPly}"]`)?.focus();
+  $('replay').hidden = !n;
+  $('rv-live').hidden = !rev;
+  const fresh2 = rev ? n - (rv.plies.length - 1) : 0;
+  for (const [id, off] of [['rv-first', !n || rv.idx === 0], ['rv-prev', !n || rv.idx === 0], ['rv-next', !rev], ['rv-last', !rev]]) $(id).setAttribute('aria-disabled', String(off));
+  $('rv-info').textContent = rev ? `Viewing ${rv.idx ? `move ${rv.idx}` : 'the start'} of ${n}${fresh2 > 0 ? ` · ${fresh2} new ${fresh2 === 1 ? 'move' : 'moves'}` : ''}` : '';
 }
 
 $('board').addEventListener('keydown', e => {
@@ -436,7 +470,7 @@ $('board').addEventListener('keydown', e => {
 });
 
 function click(name) {
-  if (!st || st.result || !color) return;
+  if (!st || st.result || !color || rv.idx !== null) return;
   const fromHere = st.legal.filter(m => m.from === name);
   if (fromHere.length) { sel = sel === name ? null : name; return render(); }
   const moves = sel ? st.legal.filter(m => m.from === sel && m.to === name) : [];
@@ -448,6 +482,50 @@ function click(name) {
     dlg.showModal();
   } else send({ type:'move', from:sel, to:name });
 }
+
+// Replay: the server sends every position (the page has no chess engine); stepping only changes what render() draws.
+function rvReset() { clearTimeout(rvTimer); rvWant = null; rv = { plies: null, idx: null }; rvNote = null; }
+function rvSay(t) { rvNote = { text: t, at: Date.now() }; if (st) render(); }
+function rvExit(note) { rv = { plies: null, idx: null }; clearTimeout(rvTimer); rvWant = null; rvNote = note ? { text: note, at: Date.now() } : null; if (st) render(); }
+function rvSync() { // after each live state: leave review if the game no longer matches what was fetched
+  if (rv.idx === null) return;
+  const n = rv.plies.length - 1;
+  if (st.history.length < n || rv.plies.some((p, i) => i && p.san !== st.history[i - 1])) { rv = { plies: null, idx: null }; rvNote = { text: 'The game changed (a move was taken back or a new game started), so you are back to live.', at: Date.now() }; }
+}
+function rvGo(target) {
+  if (!st) return;
+  const n = st.history.length; target = Math.max(0, Math.min(n, target));
+  if (target >= n) { if (rv.idx !== null) rvExit('Back to live.'); return; }
+  sel = null;
+  if (rv.idx !== null && rv.plies.length > target) { rv.idx = target; rvNote = null; render(); return; }
+  if (ws?.readyState !== 1) return rvSay('Not connected, cannot load the moves.');
+  clearTimeout(rvTimer); rvWant = { target };
+  send({ type:'replay' });
+  rvTimer = setTimeout(() => { if (rvWant) { rvWant = null; rvSay('No reply from the server, try again.'); } }, 4000);
+}
+function rvGot(plies) {
+  const w = rvWant; if (!w || !st) return;
+  clearTimeout(rvTimer); rvWant = null;
+  if (plies.length - 1 > st.history.length || plies.some((p, i) => i && p.san !== st.history[i - 1])) return rvSay('The game changed while loading, try again.');
+  rv.plies = plies; rvNote = null;
+  if (plies.length - 1 < w.target) w.target = plies.length - 1;
+  if (w.target >= st.history.length) return rvExit('Back to live.');
+  rv.idx = w.target; sel = null; render();
+}
+const rvCur = () => rv.idx ?? st.history.length;
+const rvEnabled = b => b.getAttribute('aria-disabled') !== 'true';
+$('rv-first').onclick = e => rvEnabled(e.currentTarget) && rvGo(0);
+$('rv-prev').onclick = e => rvEnabled(e.currentTarget) && rvGo(rvCur() - 1);
+$('rv-next').onclick = e => rvEnabled(e.currentTarget) && rvGo(rvCur() + 1);
+$('rv-last').onclick = e => rvEnabled(e.currentTarget) && rvGo(Infinity);
+$('rv-live').onclick = () => { rvExit('Back to live.'); $('rv-last').focus(); };
+function rvKey(e) { // only inside the replay group or the move list: the board keeps its own arrow keys
+  if (!st || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const t = { ArrowLeft: rvCur() - 1, ArrowRight: rvCur() + 1, Home: 0, End: Infinity }[e.key];
+  if (t === undefined) return;
+  e.preventDefault(); rvGo(t);
+}
+$('replay').addEventListener('keydown', rvKey); $('moves').addEventListener('keydown', rvKey);
 </script>
 </body>
 </html>
