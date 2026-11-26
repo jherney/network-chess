@@ -36,8 +36,11 @@ g.result = g.autoEnd(); assert.equal(g.result.reason, 'stalemate');
 
 g = new Game(); // threefold repetition is claimable, not automatic
 play(g, [['g1','f3'],['g8','f6'],['f3','g1'],['f6','g8'],['g1','f3'],['g8','f6'],['f3','g1'],['f6','g8']]);
-assert.equal(g.result, null); assert.ok(g.claimable());
+assert.equal(g.result, null); assert.ok(g.claimable('w')); assert.ok(!g.claimable('b')); assert.ok(!g.claimable(null));
+assert.equal(g.view('w').claimable, true); assert.equal(g.view('b').claimable, false); assert.equal(g.view(null).claimable, false);
+assert.equal(g.act('b', 'claim'), 'you can claim a draw only on your move'); assert.equal(g.result, null);
 assert.equal(g.act('w', 'claim'), null); assert.equal(g.result.winner, null);
+assert.equal(new Game().act('w', 'claim'), 'no claimable draw');
 
 // Clock: starts after White's first move, flag fall loses, bare-king winner draws, rematch resets it
 let t = 0; const now = () => t;
