@@ -459,7 +459,7 @@ for (const [name, script, first] of [['RETRY', [null, null, { from: 'e2', to: 'e
 {
   const mvs = (g, list) => { for (const [f, t] of list) assert.equal(g.move(g.chess.turn(), { from: f, to: t }), null, `${f}${t}`); };
   const tag = (txt, k) => txt.match(new RegExp(`^\\[${k} "(.*)"\\]$`, 'm'))?.[1];
-  const day = new Date('2026-03-09T23:59:59Z');
+  const day = new Date(2026, 2, 9, 12); // local noon: the Date header is the server's local day, so this holds in any timezone
   const roundTrip = (g, txt) => { const c = new Chess(); c.loadPgn(txt); assert.equal(c.fen(), g.chess.fen()); return c; };
   // finished game (fool's mate), named, timed with increment
   let g = new Game(10, Date.now, 3); g.names = { w: 'Ann', b: 'Bob' };

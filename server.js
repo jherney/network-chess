@@ -234,7 +234,7 @@ export class Game {
     const reason = !r ? null : /timeout/.test(r.reason) ? 'time forfeit' : r.reason === 'resignation' ? 'resignation'
       : /draw agreed|claimed/.test(r.reason) ? 'agreement' : 'normal';
     const h = {
-      Event: 'Network Chess', Site: 'LAN', Date: date.toISOString().slice(0, 10).replaceAll('-', '.'), Round: '-',
+      Event: 'Network Chess', Site: 'LAN', Date: `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, '0')}.${String(date.getDate()).padStart(2, '0')}` /* server's local day */, Round: '-',
       White: this.names.w ?? '?', Black: this.names.b ?? '?', Result: result,
       TimeControl: this.minutes ? `${this.minutes * 60}+${this.increment}` : '-',
     };
