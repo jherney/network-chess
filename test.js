@@ -575,5 +575,45 @@ for (const [name, script, first] of [['RETRY', [null, null, { from: 'e2', to: 'e
   assert.equal(await quiet(b, 'replay'), 0, 'replay goes only to the asker');
   for (const w of [a, b, sp]) w.close(); s6.close();
 }
+
+// Review fixes: computer timer, engine queue, other-tab close code, takeback cap, repetition awareness
+{
+  const { createEngineWorker, withHistory } = await import('./engine.js');
+  const waitFor = async (cond, ms) => { for (const end = Date.now() + ms; Date.now() < end && !cond();) await new Promise(r => setTimeout(r, 10)); return cond(); };
+  // 1. a player's rejected messages must not postpone the computer's move
+  const quick = { choose: async () => ({ from: 'e7', to: 'e5' }), close() {} };
+  const s7 = createServer({ engine: quick }); await new Promise(r => s7.listen(0, r));
+  const url = `ws://localhost:${s7.address().port}`;
+  const h = new WebSocket(url); await new Promise(r => h.on('open', r));
+  h.send(JSON.stringify({ type: 'join', room: 'spam', vs: 'easy', play: 'w' }));
+  h.send(JSON.stringify({ type: 'move', from: 'e2', to: 'e4' }));
+  const spam = setInterval(() => h.send(JSON.stringify({ type: 'action', action: 'decline' })), 100);
+  assert.ok(await waitFor(() => s7.rooms.get('SPAM')?.game.chess.history().length === 2, 1500), 'the computer moved despite message spam');
+  clearInterval(spam);
+  // 2. the same seat opened elsewhere: the old socket closes with code 4000
+  const t1 = new WebSocket(url); await new Promise(r => t1.on('open', r));
+  t1.send(JSON.stringify({ type: 'join', room: 'twotab', token: 'tab-token-1234' }));
+  await new Promise(r => t1.once('message', r));
+  const closed = new Promise(r => t1.on('close', code => r(code)));
+  const t2 = new WebSocket(url); await new Promise(r => t2.on('open', r));
+  t2.send(JSON.stringify({ type: 'join', room: 'twotab', token: 'tab-token-1234' }));
+  assert.equal(await closed, 4000);
+  h.close(); t2.close(); s7.close();
+  // 3. engine queue: concurrent requests all resolve, one at a time
+  const eng = createEngineWorker(), start = new Chess().fen();
+  const all = await Promise.all([eng.choose(start, 'easy'), eng.choose(start, 'medium'), eng.choose(start, 'easy')]);
+  for (const m of all) assert.ok(m && new Chess().move(m));
+  eng.close();
+  // 4. takebacks against the computer are capped
+  const cg = new Game(); cg.addComputer('b', 'easy'); cg.players.w = 'x';
+  for (let i = 0; i < 3; i++) { play(cg, [['e2', 'e4']]); cg.chess.move({ from: 'e7', to: 'e5' }); cg.snaps.push({ ...cg.remaining(), running: false }); assert.equal(cg.act('w', 'takeback'), null); }
+  play(cg, [['e2', 'e4']]); cg.chess.move({ from: 'e7', to: 'e5' }); cg.snaps.push({ ...cg.remaining(), running: false });
+  assert.equal(cg.act('w', 'takeback'), 'takeback limit reached (3 used)');
+  // 5. the search sees repetitions: a replayed history is a threefold repetition, a bare FEN is not
+  const loop = ['Nf3', 'Nf6', 'Ng1', 'Ng8', 'Nf3', 'Nf6', 'Ng1', 'Ng8'], rc = new Chess();
+  for (const san of loop) rc.move(san);
+  assert.ok(withHistory(rc.fen(), loop).isThreefoldRepetition());
+  assert.ok(!withHistory(rc.fen(), []).isThreefoldRepetition());
+}
 console.log('all tests passed');
 for (const w of [c]) w.close(); server.close(); process.exit(0);
