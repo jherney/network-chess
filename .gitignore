@@ -178,3 +178,6 @@ $RECYCLE.BIN/
 
 # SonarQube token
 sonar
+
+# SonarQube scanner working dir (can hold analysis tokens/reports)
+.scannerwork/
