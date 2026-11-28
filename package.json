@@ -26,5 +26,6 @@
     "engine.js",
     "engine-worker.js",
     "public"
-  ]
+  ],
+  "license": "MIT"
 }
