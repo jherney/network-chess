@@ -181,3 +181,6 @@ sonar
 
 # SonarQube scanner working dir (can hold analysis tokens/reports)
 .scannerwork/
+
+# Coverage output
+coverage/

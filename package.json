@@ -5,7 +5,8 @@
   "main": "server.js",
   "scripts": {
     "test": "node test.js",
-    "start": "node server.js"
+    "start": "node server.js",
+    "coverage": "mkdir -p coverage && node --test --experimental-test-coverage --test-coverage-include=server.js --test-coverage-include=engine.js --test-coverage-include=engine-worker.js --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info test.js"
   },
   "keywords": [],
   "type": "module",
