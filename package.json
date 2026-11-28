@@ -1,7 +1,7 @@
 {
-  "name": "network-chess",
+  "name": "@jherney/network-chess",
   "version": "1.0.0",
-  "description": "",
+  "description": "LAN multiplayer chess server with a computer opponent",
   "main": "server.js",
   "scripts": {
     "test": "node test.js",
@@ -12,5 +12,18 @@
   "dependencies": {
     "chess.js": "^1.4.0",
     "ws": "^8.23.0"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jherney/network-chess.git"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "files": [
+    "server.js",
+    "engine.js",
+    "engine-worker.js",
+    "public"
+  ]
 }
