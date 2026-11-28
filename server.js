@@ -4,7 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Chess } from 'chess.js';
@@ -346,7 +346,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
       if (g.chess.fen() !== fen || !g.computerToMove()) return push(room); // stale: push reschedules if the computer is still to move
       if (move && g.move(color, move) === null) room.cpuFails = 0;
       else if ((room.cpuFails = (room.cpuFails ?? 0) + 1) > 2) { // the search keeps failing: play any legal move so the game goes on
-        const legal = g.chess.moves({ verbose: true }), m = legal[Math.floor(Math.random() * legal.length)];
+        const legal = g.chess.moves({ verbose: true }), m = legal[randomInt(legal.length)];
         g.move(color, { from: m.from, to: m.to, promotion: m.promotion });
         room.cpuFails = 0;
       }
@@ -414,7 +414,7 @@ export function createServer({ roomIdleMs = 10 * 60_000, heartbeatMs = 15_000, m
           if (rooms.size >= MAX_ROOMS) return err('too many rooms');
           const game = new Game(CLOCK_MINUTES.includes(m.minutes) ? m.minutes : 0, Date.now, CLOCK_INCREMENTS.includes(m.increment) ? m.increment : 0);
           if (Object.hasOwn(LEVELS, m.vs)) { // play the computer; m.play is the human's colour
-            const human = m.play === 'w' || m.play === 'b' ? m.play : Math.random() < 0.5 ? 'w' : 'b';
+            const human = m.play === 'w' || m.play === 'b' ? m.play : randomInt(2) ? 'w' : 'b';
             game.addComputer(human === 'w' ? 'b' : 'w', m.vs);
           }
           rooms.set(code, { game, sockets: {}, spectators: new Set(), chat: [] });
