@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+assert.equal(1, 2, "deliberate failure to test the ruleset");
 import { WebSocket } from 'ws';
 import { createServer, Game } from './server.js';
 
