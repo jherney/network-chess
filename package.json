@@ -1,6 +1,6 @@
 {
   "name": "@jherney/network-chess",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "LAN multiplayer chess server with a computer opponent",
   "main": "server.js",
   "scripts": {
